@@ -8,9 +8,20 @@ self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => Promise.all(FILES.map(async (url) => {
     const response = await fetch(url, { cache: "no-cache" });
     if (!response.ok) throw new Error(`${url}: ${response.status}`);
+    if (url.endsWith("/")) await requireSameRelease(url, response.clone());
     await cache.put(url, withoutRedirect(response));
   }))).then(() => self.skipWaiting()));
 });
+
+/**
+ * While a release is rolling out, a page can still be the previous one, whose script is not in FILES and would
+ * never start offline. Failing here keeps the old version working; the browser installs again on the next visit.
+ */
+async function requireSameRelease(url, response) {
+  const linked = (await response.text()).match(/assets\/[\w.-]+\.(?:js|css)/g) ?? [];
+  const missing = linked.find((file) => !FILES.includes(`./${file}`));
+  if (missing) throw new Error(`${url} is from another release: ${missing}`);
+}
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys()

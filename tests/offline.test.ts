@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vitest";
 // @ts-expect-error build helper without type declarations
 import { offlineFiles, pageUrl } from "../scripts/offline-plugin.mjs";
@@ -24,6 +25,33 @@ describe("install and offline support", () => {
 
   test("pages are cached under the address the browser opens", () => {
     expect(["index.html", "privacy/index.html", "assets/a.js"].map(pageUrl)).toEqual(["./", "./privacy/", "./assets/a.js"]);
+  });
+
+  describe("while a release is rolling out", () => {
+    /** Runs the real worker's install step against a server that answers "/" with the given page. */
+    const install = async (home: string) => {
+      const stored: string[] = [];
+      const listeners: Record<string, (event: unknown) => void> = {};
+      const files = ["./", "./assets/index-new.css", "./assets/index-new.js"];
+      runInNewContext(read("scripts/service-worker.js").toString().replace("__FILES__", JSON.stringify(files)), {
+        self: { addEventListener: (name: string, listener: () => void) => { listeners[name] = listener; }, skipWaiting: async () => {} },
+        caches: { open: async () => ({ put: async (url: string) => { stored.push(url); } }) },
+        fetch: async (url: string) => new Response(url === "./" ? home : "file")
+      });
+      let installed: Promise<unknown> = Promise.resolve();
+      listeners.install({ waitUntil: (work: Promise<unknown>) => { installed = work; } });
+      return installed.then(() => stored.sort());
+    };
+    const page = (release: string) =>
+      `<script src="./assets/index-${release}.js"></script><link rel="stylesheet" href="./assets/index-${release}.css">`;
+
+    test("a page of the same release is stored with its files", async () => {
+      expect(await install(page("new"))).toEqual(["./", "./assets/index-new.css", "./assets/index-new.js"]);
+    });
+
+    test("the previous release's page is refused instead of breaking offline starts", async () => {
+      await expect(install(page("old"))).rejects.toThrow("another release");
+    });
   });
 
   test("recognizes iPhones and iPads, which must launch without a manifest", () => {
