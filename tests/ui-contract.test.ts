@@ -36,6 +36,11 @@ describe("Gem Kingdom UI contract", () => {
     expect(html).toContain('id="rules-panel"');
   });
 
+  test("the guide opens from the home screen and from the pause screen", () => {
+    expect(html).toContain('id="home-help" class="icon-button home-help" type="button" aria-label="怎麼玩"');
+    expect(main).toContain("[ui.homeHelp, ui.rulesButton].forEach");
+  });
+
   test("covers the full iPhone standalone viewport with the game background", () => {
     expect(main).not.toContain('style.setProperty("--app-height"');
     expect(main).not.toContain('visualViewport?.addEventListener("resize"');

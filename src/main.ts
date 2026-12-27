@@ -7,7 +7,7 @@ import { goalAmount, goalName, goalsMet, goalTask, LEVELS } from "./game/match3/
 import type { ExtraMode, GameMode, GoalProgress, OverlayState, UiAction, UiState } from "./game/match3/types";
 import { element, goalIcon, starIcon } from "./goalView";
 import { createMap } from "./map";
-import { setUpInstall } from "./pwa";
+import { fillScreen, setUpInstall } from "./pwa";
 
 const ui = {
   app: document.querySelector<HTMLElement>("#app")!,
@@ -52,6 +52,7 @@ const ui = {
   mapPlay: document.querySelector<HTMLButtonElement>("#map-play")!,
   mapScroll: document.querySelector<HTMLElement>("#map-scroll")!,
   mapStarTotal: document.querySelector<HTMLElement>("#map-star-total")!,
+  homeHelp: document.querySelector<HTMLButtonElement>("#home-help")!,
   rulesButton: document.querySelector<HTMLButtonElement>("#rules-button")!,
   rulesPanel: document.querySelector<HTMLElement>("#rules-panel")!,
   rulesClose: document.querySelector<HTMLButtonElement>("#rules-close")!
@@ -96,6 +97,7 @@ const HOSTS: Record<GameMode, string> = {
 
 new Phaser.Game(MATCH3_GAME_CONFIG);
 setUpInstall();
+fillScreen();
 const drawMap = createMap(ui.mapScroll, (level) => dispatchAction("goal", level, "adventure"));
 
 window.addEventListener("gem-ui", (event) => {
@@ -133,10 +135,10 @@ ui.homeButton.addEventListener("click", () => dispatchAction("home"));
 ui.mapButton.addEventListener("click", () => dispatchAction(wayBack()));
 ui.modeTiles.forEach((tile) => tile.addEventListener("click", () => dispatchAction("open", undefined, tile.dataset.game as ExtraMode)));
 ui.replayButton.addEventListener("click", () => dispatchAction("play"));
-ui.rulesButton.addEventListener("click", () => {
+[ui.homeHelp, ui.rulesButton].forEach((button) => button.addEventListener("click", () => {
   ui.rulesPanel.classList.remove("hidden");
   ui.rulesClose.focus({ preventScroll: true });
-});
+}));
 ui.rulesClose.addEventListener("click", closeRules);
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !ui.rulesPanel.classList.contains("hidden")) closeRules();
@@ -429,5 +431,5 @@ function animateScore(score: number) {
 
 function closeRules() {
   ui.rulesPanel.classList.add("hidden");
-  ui.rulesButton.focus();
+  (ui.overlay.dataset.mode === "menu" ? ui.homeHelp : ui.rulesButton).focus();
 }

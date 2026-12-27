@@ -18,7 +18,10 @@
   --paper: #ffffff;
   --ios-bottom-fill: #063d78;
   --game-safe-top: env(safe-area-inset-top, 0px);
-  --game-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --home-bar: env(safe-area-inset-bottom, 0px);
+  /* Set by fillScreen(). Backgrounds cover this strip, but buttons stay above it. */
+  --screen-gap: 0px;
+  --game-safe-bottom: max(var(--home-bar), var(--screen-gap));
   --outline: 3px solid var(--ink);
 }
 
@@ -38,6 +41,20 @@ body {
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
+}
+
+/* Should a strip below the page stay uncovered, it continues what is above it. */
+:root:has(.overlay[data-mode="menu"]:not(.hidden)) {
+  --ios-bottom-fill: #fff;
+}
+
+:root:has(.overlay.hidden),
+:root:has(.overlay[data-mode="map"]:not(.hidden)) {
+  --ios-bottom-fill: #d2a034;
+}
+
+:root:has(.overlay:not([data-mode="menu"], [data-mode="map"], .hidden)) {
+  --ios-bottom-fill: #62443b;
 }
 
 *,
@@ -203,6 +220,7 @@ a:focus-visible {
 .game-shell {
   position: fixed;
   inset: 0;
+  bottom: calc(var(--screen-gap) * -1);
   display: grid;
   width: 100%;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -593,6 +611,7 @@ canvas {
 .overlay {
   position: fixed;
   inset: 0;
+  bottom: calc(var(--screen-gap) * -1);
   z-index: 10;
   display: grid;
   place-items: center;
@@ -811,7 +830,8 @@ canvas {
 }
 
 .overlay:not([data-mode="pause"]) #overlay-sound,
-.overlay:not([data-mode="pause"]):not([data-mode="menu"]) #rules-button,
+.overlay:not([data-mode="pause"]) #rules-button,
+.overlay[data-mode="menu"] .button-row,
 .overlay:not([data-mode="menu"]) #privacy-link,
 .overlay:not([data-mode="menu"]) .mode-tiles,
 .overlay[data-mode="menu"] .overlay-tip {
@@ -1054,6 +1074,10 @@ canvas {
 }
 
 .overlay[data-mode="menu"] .home-scene {
+  /* The logo sits between the star count and the sound button; the artwork is placed so the crown starts below it. */
+  --scene: min(100vw, 60dvh);
+  --logo: min(var(--scene) * 0.57, 250px, 27dvh);
+  --logo-top: calc(max(10px, var(--game-safe-top)) + 5px);
   position: relative;
   display: flex;
   width: 100%;
@@ -1062,18 +1086,25 @@ canvas {
   align-items: flex-start;
   justify-content: center;
   margin-bottom: -26px;
-  background: url("/assets/gem-blocks-start-screen.webp") center 54% / cover no-repeat;
+  background: url("/assets/gem-blocks-start-screen.webp")
+    center top min(0px, var(--logo-top) + var(--logo) * 0.625 - var(--scene) * 0.645) / 100% auto no-repeat;
 }
 
-.home-scene .sound-toggle,
+.home-scene .icon-button,
 .home-stars {
   position: absolute;
   z-index: 1;
   top: max(14px, var(--game-safe-top));
 }
 
-.home-scene .sound-toggle {
+.home-scene .icon-button {
   right: 14px;
+}
+
+.home-scene .home-help {
+  top: calc(max(14px, var(--game-safe-top)) + 56px);
+  font-size: 25px;
+  font-weight: 900;
 }
 
 .home-stars {
@@ -1096,10 +1127,8 @@ canvas {
 }
 
 .overlay-logo {
-  width: 76%;
-  max-height: 31%;
-  margin-top: calc(max(14px, var(--game-safe-top)) + min(48px, 5dvh));
-  object-fit: contain;
+  width: var(--logo);
+  margin-top: var(--logo-top);
 }
 
 .overlay[data-mode="menu"] .overlay-sheet {
@@ -1107,7 +1136,7 @@ canvas {
   width: calc(100% + 6px);
   flex: none;
   gap: 10px;
-  padding: 18px 21px max(14px, calc(var(--game-safe-bottom) + 6px));
+  padding: 18px 21px max(8px, calc(var(--home-bar) - 14px));
   border-bottom: 0;
   border-radius: 32px 32px 0 0;
   box-shadow: none;
@@ -1119,7 +1148,10 @@ canvas {
 }
 
 .overlay[data-mode="menu"] .button-text {
+  min-height: 40px;
   align-self: center;
+  margin-top: -4px;
+  padding-block: 8px;
 }
 
 .mode-tiles {
@@ -1170,6 +1202,7 @@ canvas {
 .rules-panel {
   position: fixed;
   inset: 0;
+  bottom: calc(var(--screen-gap) * -1);
   z-index: 12;
   display: grid;
   place-items: center;
@@ -1498,6 +1531,18 @@ canvas {
 }
 
 @media (max-width: 350px) {
+  .home-stars {
+    left: 10px;
+    height: 42px;
+    padding: 0 10px 0 6px;
+    font-size: 16px;
+  }
+
+  .overlay[data-mode="menu"] .home-scene {
+    --logo: min(var(--scene) * 0.54, 27dvh);
+    --logo-top: calc(max(10px, var(--game-safe-top)) + 12px);
+  }
+
   .hud-goals {
     gap: 2px 9px;
   }

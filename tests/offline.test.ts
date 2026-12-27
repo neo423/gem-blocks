@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vitest";
 // @ts-expect-error build helper without type declarations
 import { offlineFiles, pageUrl } from "../scripts/offline-plugin.mjs";
-import { isAppleMobile } from "../src/pwa";
+import { isAppleMobile, uncoveredHeight } from "../src/pwa";
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url));
 
@@ -59,6 +59,14 @@ describe("install and offline support", () => {
     expect(isAppleMobile("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 5)).toBe(true);
     expect(isAppleMobile("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 0)).toBe(false);
     expect(isAppleMobile("Mozilla/5.0 (Linux; Android 16)", 5)).toBe(false);
+  });
+
+  test("measures the strip an iPhone leaves below a home-screen page", () => {
+    expect(uncoveredHeight(874, 812, true)).toBe(62);
+    expect(uncoveredHeight(874, 874, true)).toBe(0);
+    // Rotated, screen.height still reports the long side; a much shorter page is a keyboard or split view.
+    expect(uncoveredHeight(874, 402, false)).toBe(0);
+    expect(uncoveredHeight(874, 500, true)).toBe(0);
   });
 
   test("the menu links to a privacy policy that leads back to the game", () => {
