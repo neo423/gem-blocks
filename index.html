@@ -8,43 +8,28 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="apple-touch-icon" sizes="180x180" href="/assets/gem-blocks-icon-180.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="/assets/gem-blocks-icon-64.png" />
-    <meta name="description" content="交換相鄰寶石、製造連鎖消除的寶石消除遊戲，免安裝、可離線遊玩。" />
+    <meta name="description" content="滑動寶石、三顆一線就消除的寶石遊戲，免安裝、可離線遊玩。" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/fonts/gem-round.woff2" />
     <title>寶石方塊</title>
   </head>
   <body>
     <main id="app" class="game-shell">
       <section id="hud" class="top-hud" aria-label="遊戲狀態">
-        <div class="brand-timer-panel">
-          <img class="game-logo" src="/assets/gem-blocks-logo.webp" alt="寶石方塊" />
-          <div class="hud-stage">
-            <strong class="level-badge">第 <span id="ui-level">1</span> 關</strong>
-            <span id="ui-tier">經典切面</span>
-          </div>
+        <div class="hud-row">
           <div class="timer-well">
             <span class="timer-label">剩餘時間</span>
             <span id="ui-time" class="hud-main-timer">2:30</span>
           </div>
-        </div>
-
-        <div id="progress-panel" class="hud-info-panel" aria-label="關卡進度">
-          <div class="hud-goal-value">
-            <span class="hud-goal-label">得分</span>
-            <strong id="ui-score">0</strong>
-            <span class="hud-goal-target">目標 <span id="ui-target-value">1300</span></span>
+          <div class="hud-goal">
+            <h2 class="level-badge">第 <span id="ui-level">1</span> 關</h2>
+            <p class="hud-goal-value"><strong id="ui-score">0</strong><span>/ <span id="ui-target-value">1,300</span> 分</span></p>
           </div>
-          <div class="progress-track" role="progressbar" aria-label="本關得分進度" aria-valuemin="0" aria-valuemax="1300" aria-valuenow="0"><div id="ui-progress"></div></div>
+          <button id="pause-btn" class="icon-button" type="button" aria-label="暫停">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 6v12M15.500 6v12" stroke-width="4.500"/></svg>
+          </button>
         </div>
-      </section>
-
-      <section class="gem-legend" aria-label="下一批寶石">
-        <span class="preview-label">下一批</span>
-        <div class="preview-gems" aria-label="由左至右依序補入">
-          <span class="preview-slot"><span class="legend-gem" data-preview-slot="0" data-gem="0"></span></span>
-          <span class="preview-slot"><span class="legend-gem" data-preview-slot="1" data-gem="1"></span></span>
-          <span class="preview-slot"><span class="legend-gem" data-preview-slot="2" data-gem="2"></span></span>
-          <span class="preview-slot"><span class="legend-gem" data-preview-slot="3" data-gem="3"></span></span>
-          <span class="preview-slot"><span class="legend-gem" data-preview-slot="4" data-gem="4"></span></span>
-          <span class="preview-slot"><span class="legend-gem" data-preview-slot="5" data-gem="5"></span></span>
+        <div id="progress-panel">
+          <div class="progress-track" role="progressbar" aria-label="本關得分進度" aria-valuemin="0" aria-valuemax="1300" aria-valuenow="0"><div id="ui-progress"></div></div>
         </div>
       </section>
 
@@ -53,49 +38,82 @@
         <div id="combo-toast" aria-live="polite"></div>
       </section>
 
-      <section id="controls" class="bottom-controls controls-dock" aria-label="控制列">
-        <button id="hint-btn" class="control-button" type="button"><span id="hint-label" class="control-label">提示</span></button>
-        <button id="shuffle-btn" class="control-button" type="button"><span id="shuffle-label" class="control-label">洗牌 x3</span></button>
-        <button id="pause-btn" class="control-button" type="button"><span id="pause-label" class="control-label">暫停</span></button>
-        <button id="sound-btn" class="control-button" type="button" aria-pressed="true"><span id="sound-label" class="control-label">音樂 開</span></button>
+      <section id="controls" class="bottom-controls" aria-label="控制列">
+        <button id="hint-btn" class="control-button" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900c.6.5 1 1.200 1 2.100h5c0-.9.4-1.600 1-2.100A6 6 0 0 0 12 3z"/></svg>
+          <span class="control-label">提示</span>
+        </button>
+        <div id="buddy" class="buddy">
+          <img src="/assets/faces/dog.webp" alt="" />
+          <p id="buddy-text" aria-live="polite"></p>
+        </div>
+        <button id="shuffle-btn" class="control-button" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/></svg>
+          <span class="control-label">洗牌</span>
+          <span id="shuffle-count" class="control-count">3</span>
+        </button>
       </section>
 
       <section id="overlay" class="overlay" data-mode="menu">
         <div class="overlay-card">
-          <img class="overlay-logo" src="/assets/gem-blocks-logo.webp" alt="寶石方塊" />
+          <div class="home-scene">
+            <p id="home-best" class="home-best hidden"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500l2.900 6 6.600.8-4.900 4.500 1.300 6.500L12 17.100l-5.900 3.200 1.300-6.500L2.500 9.300l6.600-.8z" fill="#ffc629" stroke-width="2"/></svg>最高 <span id="ui-best">0</span></p>
+            <button class="icon-button sound-toggle" type="button" aria-label="聲音" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path class="sound-waves" d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="sound-mute" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
+            <img class="overlay-logo" src="/assets/gem-blocks-logo.webp" alt="" />
+          </div>
           <h1 id="overlay-title">寶石方塊</h1>
-          <p id="overlay-text">交換相鄰寶石，湊三連以上消除。</p>
-          <div id="overlay-big" class="overlay-big hidden"></div>
-          <section id="overlay-summary" class="round-summary hidden" aria-label="本關統計">
-            <p id="new-record" class="record-badge hidden">新紀錄！</p>
-            <span class="summary-total-label">累計總分</span>
-            <strong id="summary-total" class="summary-total">0</strong>
-            <dl class="summary-stats">
-              <div><dt>本關得分</dt><dd id="summary-level-score">0</dd></div>
-              <div><dt>最高連鎖</dt><dd id="summary-combo">—</dd></div>
-            </dl>
-            <p class="summary-record">最佳紀錄 <span id="ui-best">0 / Lv.1</span></p>
-          </section>
-          <div class="menu-actions">
-            <button id="overlay-button" type="button" disabled>載入中…</button>
-            <button id="restart-button" class="hidden" type="button">從第 1 關重新開始</button>
-            <button id="rules-button" type="button">遊戲規則</button>
-            <a id="privacy-link" href="./privacy/">隱私權政策</a>
+          <img id="overlay-face" class="overlay-face" src="/assets/faces/dog.webp" alt="" />
+          <div class="overlay-sheet">
+            <section id="overlay-summary" class="round-summary hidden" aria-label="本關統計">
+              <p id="new-record" class="record-badge hidden">新紀錄！</p>
+              <span class="summary-label">這關拿到</span>
+              <strong id="summary-level-score" class="summary-score">0</strong>
+              <dl class="summary-stats">
+                <div><dt>總分</dt><dd id="summary-total">0</dd></div>
+                <div><dt>最高連鎖</dt><dd id="summary-combo">0</dd></div>
+              </dl>
+            </section>
+            <p id="overlay-text" class="overlay-text">滑動寶石，三顆排成一線就消除</p>
+            <button id="overlay-button" class="button-main" type="button" disabled>載入中…</button>
+            <div class="button-row">
+              <button id="rules-button" class="button-plain" type="button">怎麼玩</button>
+              <button id="overlay-sound" class="button-plain sound-toggle" type="button" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path class="sound-waves" d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="sound-mute" d="M16 9.500l5 5M21 9.500l-5 5"/></svg><span class="sound-label">聲音 開</span></button>
+              <button id="home-button" class="button-plain" type="button">回首頁</button>
+            </div>
+            <div class="text-row">
+              <button id="restart-button" class="button-text hidden" type="button">從第 1 關重來</button>
+              <a id="privacy-link" class="button-text" href="./privacy/">隱私權政策</a>
+            </div>
           </div>
         </div>
         <section id="rules-panel" class="rules-panel hidden" role="dialog" aria-modal="true" aria-labelledby="rules-title">
           <div class="rules-card">
-            <h2 id="rules-title">遊戲規則</h2>
-            <ul>
-              <li>交換相鄰寶石，連成三顆以上即可消除。</li>
-              <li>在 2 分 30 秒內達成本關目標分數。</li>
-              <li>連鎖消除與一次消除更多寶石可獲得更高分。</li>
-              <li>四顆連線會進化方向寶石，五顆連線會進化終極星鑽。</li>
-              <li>將終極星鑽與任一顏色交換，可消除全場同色寶石。</li>
-              <li>找不到步數時，每局可使用三次洗牌。</li>
-              <li>進度會自動保存在這台裝置，下次可以接著玩。</li>
+            <header class="rules-head">
+              <img src="/assets/faces/wizard.webp" alt="" />
+              <div>
+                <h2 id="rules-title">怎麼玩</h2>
+                <p>滑動寶石，三顆排成一線就消除。時間內拿到目標分數就過關。</p>
+              </div>
+            </header>
+            <ul class="recipes">
+            <li>
+              <div class="recipe" aria-hidden="true"><span class="gem-row"><span class="gem"><i data-gem="0"></i></span><span class="gem"><i data-gem="0"></i></span><span class="gem"><i data-gem="0"></i></span><span class="gem"><i data-gem="0"></i></span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="gem gem-bolt"><i data-gem="0"></i></span></div>
+              <p><strong>四顆一線：閃電</strong>，點一下清掉整排</p>
+            </li>
+            <li>
+              <div class="recipe" aria-hidden="true"><span class="gem-corner"><span class="gem"><i data-gem="2"></i></span><b></b><b></b><span class="gem"><i data-gem="2"></i></span><b></b><b></b><span class="gem"><i data-gem="2"></i></span><span class="gem"><i data-gem="2"></i></span><span class="gem"><i data-gem="2"></i></span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="gem gem-bomb"><i data-gem="2"></i></span></div>
+              <p><strong>排成 L 或 T：炸彈</strong>，點一下炸開周圍一圈</p>
+            </li>
+            <li>
+              <div class="recipe" aria-hidden="true"><span class="gem-row"><span class="gem"><i data-gem="3"></i></span><span class="gem"><i data-gem="3"></i></span><span class="gem"><i data-gem="3"></i></span><span class="gem"><i data-gem="3"></i></span><span class="gem"><i data-gem="3"></i></span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="gem"><i data-gem="6"></i></span></div>
+              <p><strong>五顆一線：星鑽</strong>，跟旁邊交換，同色全清</p>
+            </li>
+            <li>
+              <div class="recipe" aria-hidden="true"><span class="gem-row gem-plus"><span class="gem"><i data-gem="6"></i></span><b>+</b><span class="gem gem-bolt"><i data-gem="4"></i></span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><em>大爆發</em></div>
+              <p><strong>兩顆特殊寶石交換</strong>，威力加倍</p>
+            </li>
             </ul>
-            <button id="rules-close" type="button">返回</button>
+            <button id="rules-close" class="button-main" type="button">知道了</button>
           </div>
         </section>
       </section>

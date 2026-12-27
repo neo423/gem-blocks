@@ -28,14 +28,10 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
       window.__scene.updateUi();
     });
     assert.equal(await page.locator('#ui-score').innerText(), '480', 'HUD must show this level, not accumulated score');
-    assert.equal(await page.locator('#hud #ui-best').count(), 0);
-    assert.ok((await page.locator('.preview-label').innerText()).includes('下一批'));
-    assert.equal(await page.locator('[data-preview-slot]').count(), 6);
     await page.screenshot({ path: path.join(output, 'hud.png') });
     await page.locator('#pause-btn').click();
-    assert.ok(await page.locator('#overlay-summary').isVisible());
-    assert.equal(await page.locator('#summary-total').innerText(), '9000');
-    assert.equal(await page.locator('#summary-level-score').innerText(), '480');
+    assert.ok((await page.locator('#overlay-text').innerText()).includes('時間停在'));
+    assert.ok(await page.locator('#home-button').isVisible());
     await page.locator('#overlay-button').click();
     // Actual four-run resolution produces the instructional notice.
     await page.evaluate(() => {
@@ -47,7 +43,7 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
       s.state = 'busy';
       s.resolveBoard(1);
     });
-    await page.waitForFunction(() => document.querySelector('#combo-toast').textContent.includes('橫排'));
+    await page.waitForFunction(() => document.querySelector('#buddy-text').textContent.includes('橫排'));
     await page.screenshot({ path: path.join(output, 'special.png') });
     await page.waitForFunction(() => window.__scene.state === 'playing');
     await page.evaluate(() => {
@@ -55,7 +51,7 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
       s.levelScore = Math.ceil(s.target * 0.9);
       s.updateUi();
     });
-    assert.ok(await page.locator('#progress-panel').evaluate(e => e.classList.contains('is-near')));
+    await page.waitForFunction(() => document.querySelector('#buddy-text').textContent.includes('快到了'));
     await page.evaluate(() => {
       const s = window.__scene;
       s.resetLevel(3, true);
@@ -65,10 +61,11 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
       s.highestCombo = 4;
       s.completeLevel();
     });
-    await page.waitForFunction(() => document.querySelector('#summary-total').textContent === '12345');
-    assert.equal(await page.locator('#summary-combo').innerText(), '4 連鎖');
+    await page.waitForFunction(() => document.querySelector('#summary-level-score').textContent === '1,900');
+    assert.equal(await page.locator('#summary-combo').innerText(), '4');
+    assert.equal(await page.locator('#summary-total').innerText(), '12,345');
     assert.ok(await page.locator('#new-record').isVisible());
-    assert.ok((await page.locator('#overlay-text').innerText()).includes('稀有寶石'));
+    assert.ok((await page.locator('#overlay-text').innerText()).includes('第 4 關目標'));
     await page.screenshot({ path: path.join(output, 'results.png') });
     await page.locator('#overlay-button').click();
     assert.equal(await page.locator('#ui-level').innerText(), '4');
@@ -77,7 +74,7 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 320, height: 568 });
     await page.evaluate(() => window.__scene.gameOver());
-    assert.equal(await page.locator('#summary-total').innerText(), '12345');
+    assert.equal(await page.locator('#summary-total').innerText(), '12,345');
     assert.equal(await page.locator('#new-record').isVisible(), false);
     const button = await page.locator('#overlay-button').boundingBox();
     assert.ok(button.y >= 0 && button.y + button.height <= 568, 'Result action must fit small phones');
@@ -93,7 +90,7 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
     assert.equal(await page.locator('#ui-level').innerText(), '1');
     assert.equal(await page.locator('#ui-score').innerText(), '0');
     assert.deepEqual(errors, []);
-    await page.evaluate(() => window.__scene.updateUi({ specialNotice: '橫向閃電誕生！點一下清除整個橫排' }));
+    await page.evaluate(() => window.__scene.updateUi({ swapNotice: '十字閃電！' }));
     await page.waitForTimeout(100);
     assert.ok(await page.locator('#combo-toast').evaluate(e => Number(getComputedStyle(e).opacity) > 0.9),
       'Reduced-motion users must still be able to read the notice');
@@ -101,13 +98,12 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
       const artwork = await page.evaluate(level => {
         const scene = window.__scene;
         scene.resetLevel(level);
-        return { keys: [...scene.gems.values()].map(gem => gem.list[1].texture.key), preview: scene.previewImages };
+        return { keys: [...scene.gems.values()].map(gem => gem.list[1].texture.key) };
       }, level);
       assert.equal(artwork.keys.length, 80);
       assert.ok(artwork.keys.every(key => key === 'gem-atlas'), `Level ${level} must retain detailed gems`);
-      assert.deepEqual(artwork.preview, []);
       await page.screenshot({ path: path.join(output, `tier-${level}.png`) });
     }
-    console.log('PASS: HUD, preview, pause totals, special notice, goal state, result animation, unlock, restart, reduced motion and tier artwork.');
+    console.log('PASS: HUD, pause, special notice, goal state, result animation, unlock, restart, reduced motion and tier artwork.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

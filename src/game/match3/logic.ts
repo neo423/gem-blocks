@@ -4,6 +4,7 @@ import {
   EMPTY_GEM,
   GEM_COLORS,
   SKIN_TIERS,
+  SPECIAL_BOMB,
   SPECIAL_COLUMN,
   SPECIAL_NONE,
   SPECIAL_ROW,
@@ -153,14 +154,35 @@ export function findHint(board: Board): [Cell, Cell] | null {
   return null;
 }
 
+/** Lightning and bombs go off when tapped; the star gem needs a neighbor to swap with. */
+export function isTapSpecial(special: SpecialValue) {
+  return special === SPECIAL_ROW || special === SPECIAL_COLUMN || special === SPECIAL_BOMB;
+}
+
+function findSpecialPair(board: Board, specials: SpecialBoard): [Cell, Cell] | null {
+  const isSpecial = (cell: Cell) => isInside(cell)
+    && board[cell.row][cell.col] !== EMPTY_GEM && specials[cell.row][cell.col] !== SPECIAL_NONE;
+  for (let row = 0; row < BOARD_ROWS; row += 1) {
+    for (let col = 0; col < BOARD_COLS; col += 1) {
+      const here = { row, col };
+      if (!isSpecial(here)) continue;
+      const partner = [{ row, col: col + 1 }, { row: row + 1, col }].find(isSpecial);
+      if (partner) return [here, partner];
+    }
+  }
+  return null;
+}
+
 /** A single cell is a tap-to-detonate hint; two cells are a swap hint. */
 export function findPlayableHint(board: Board, specials: SpecialBoard): Cell[] | null {
+  const pair = findSpecialPair(board, specials);
+  if (pair) return pair;
   for (let row = 0; row < BOARD_ROWS; row += 1) {
     for (let col = 0; col < BOARD_COLS; col += 1) {
       if (board[row][col] === EMPTY_GEM) continue;
       const special = specials[row][col];
       const source = { row, col };
-      if (special === SPECIAL_ROW || special === SPECIAL_COLUMN) return [source];
+      if (isTapSpecial(special)) return [source];
       if (special === SPECIAL_ULTIMATE) {
         const target = [
           { row, col: col + 1 }, { row: row + 1, col },
@@ -177,10 +199,26 @@ export function planMatches(runs: MatchRun[], swapCellsForCreation: Cell[] = [])
   const matched = new Set<number>();
   const creations: MatchPlan["creations"] = [];
   const creationKeys = new Set<number>();
+  const create = (cell: Cell, special: SpecialValue) => {
+    creationKeys.add(cellKey(cell));
+    creations.push({ row: cell.row, col: cell.col, special });
+  };
+  runs.forEach((run) => run.cells.forEach((cell) => matched.add(cellKey(cell))));
+
+  // Two crossing lines (L, T or +) make one bomb where they meet; a line of five still earns the star gem.
+  const crossed = new Set<MatchRun>();
+  const vertical = runs.filter((run) => run.direction === "vertical" && run.length < 5);
+  runs.filter((run) => run.direction === "horizontal" && run.length < 5).forEach((across) => {
+    const down = vertical.find((run) => !crossed.has(run) && sharedCell(across, run));
+    if (!down) {
+      return;
+    }
+    crossed.add(across).add(down);
+    create(sharedCell(across, down)!, SPECIAL_BOMB);
+  });
 
   runs.forEach((run) => {
-    run.cells.forEach((cell) => matched.add(cellKey(cell)));
-    if (run.length < 4) {
+    if (run.length < 4 || crossed.has(run)) {
       return;
     }
 
@@ -193,14 +231,27 @@ export function planMatches(runs: MatchRun[], swapCellsForCreation: Cell[] = [])
       return;
     }
 
-    creationKeys.add(key);
-    creations.push({
-      ...creationCell,
-      special: run.length >= 5 ? SPECIAL_ULTIMATE : run.direction === "horizontal" ? SPECIAL_ROW : SPECIAL_COLUMN
-    });
+    create(creationCell, run.length >= 5 ? SPECIAL_ULTIMATE : run.direction === "horizontal" ? SPECIAL_ROW : SPECIAL_COLUMN);
   });
 
   return { matched, creations, creationKeys };
+}
+
+function sharedCell(across: MatchRun, down: MatchRun) {
+  return across.cells.find((cell) => down.cells.some((other) => other.row === cell.row && other.col === cell.col));
+}
+
+/** Every on-board key within `reach` cells of `center`; an infinite reach covers the full line. */
+function keysAround(center: Cell, rowReach: number, colReach: number) {
+  const keys: number[] = [];
+  for (let row = 0; row < BOARD_ROWS; row += 1) {
+    for (let col = 0; col < BOARD_COLS; col += 1) {
+      if (Math.abs(row - center.row) <= rowReach && Math.abs(col - center.col) <= colReach) {
+        keys.push(cellKey({ row, col }));
+      }
+    }
+  }
+  return keys;
 }
 
 export function expandRemoval(matched: Set<number>, creationKeys: Set<number>, specials: SpecialBoard) {
@@ -227,27 +278,11 @@ export function expandRemoval(matched: Set<number>, creationKeys: Set<number>, s
     triggered.add(key);
     const { row, col } = cellFromKey(key);
     const special = specials[row][col];
-    const affected: number[] = [];
-
-    if (special === SPECIAL_ROW) {
-      for (let lineCol = 0; lineCol < BOARD_COLS; lineCol += 1) {
-        affected.push(cellKey({ row, col: lineCol }));
-      }
-    }
-
-    if (special === SPECIAL_COLUMN) {
-      for (let lineRow = 0; lineRow < BOARD_ROWS; lineRow += 1) {
-        affected.push(cellKey({ row: lineRow, col }));
-      }
-    }
-
-    if (special === SPECIAL_ULTIMATE) {
-      for (let boardRow = 0; boardRow < BOARD_ROWS; boardRow += 1) {
-        for (let boardCol = 0; boardCol < BOARD_COLS; boardCol += 1) {
-          affected.push(cellKey({ row: boardRow, col: boardCol }));
-        }
-      }
-    }
+    const affected = special === SPECIAL_BOMB
+      ? keysAround({ row, col }, 1, 1)
+      : keysAround({ row, col },
+        special === SPECIAL_ROW ? 0 : Infinity,
+        special === SPECIAL_COLUMN ? 0 : Infinity);
 
     affected.forEach((affectedKey) => {
       if (creationKeys.has(affectedKey)) {
@@ -293,6 +328,57 @@ export function ultimateSwapRemoval(board: Board, specials: SpecialBoard, a: Cel
     }
   }
   return remove;
+}
+
+export type SpecialSwapKind = "color" | "cross" | "bigCross" | "bigBomb" | "lineStorm" | "bombStorm" | "clear";
+
+export type SpecialSwap = {
+  kind: SpecialSwapKind;
+  remove: Set<number>;
+  /** Specials as they fire: the swapped pair is spent, and a storm arms every gem of the chosen color. */
+  specials: SpecialBoard;
+};
+
+/** Resolves a swap that works without a match. Call after swapping; `b` is where the moved gem landed. */
+export function specialSwap(board: Board, specials: SpecialBoard, a: Cell, b: Cell): SpecialSwap | null {
+  const specialA = specials[a.row][a.col];
+  const specialB = specials[b.row][b.col];
+  const armed = specials.map((row) => [...row]) as SpecialBoard;
+  const fire = (kind: SpecialSwapKind, start: Iterable<number>): SpecialSwap =>
+    ({ kind, remove: expandRemoval(new Set(start), new Set(), armed), specials: armed });
+
+  const colorRemoval = ultimateSwapRemoval(board, specials, a, b);
+  if (colorRemoval) {
+    if (specialA === SPECIAL_ULTIMATE) armed[a.row][a.col] = SPECIAL_NONE;
+    if (specialB === SPECIAL_ULTIMATE) armed[b.row][b.col] = SPECIAL_NONE;
+    if (specialA === specialB) {
+      return fire("clear", colorRemoval);
+    }
+    const partner = specialA === SPECIAL_ULTIMATE ? specialB : specialA;
+    if (partner === SPECIAL_NONE) {
+      return fire("color", colorRemoval);
+    }
+    const color = board[specialA === SPECIAL_ULTIMATE ? b.row : a.row][specialA === SPECIAL_ULTIMATE ? b.col : a.col];
+    colorRemoval.forEach((key) => {
+      const { row, col } = cellFromKey(key);
+      if (board[row][col] === color && armed[row][col] === SPECIAL_NONE) {
+        armed[row][col] = partner === SPECIAL_BOMB ? SPECIAL_BOMB : (row + col) % 2 === 0 ? SPECIAL_ROW : SPECIAL_COLUMN;
+      }
+    });
+    return fire(partner === SPECIAL_BOMB ? "bombStorm" : "lineStorm", colorRemoval);
+  }
+
+  if (specialA === SPECIAL_NONE || specialB === SPECIAL_NONE) {
+    return null;
+  }
+  armed[a.row][a.col] = SPECIAL_NONE;
+  armed[b.row][b.col] = SPECIAL_NONE;
+  const bombs = [specialA, specialB].filter((special) => special === SPECIAL_BOMB).length;
+  if (bombs === 2) {
+    return fire("bigBomb", keysAround(b, 2, 2));
+  }
+  const reach = bombs === 1 ? 1 : 0;
+  return fire(bombs === 1 ? "bigCross" : "cross", [...keysAround(b, reach, Infinity), ...keysAround(b, Infinity, reach)]);
 }
 
 export function applyGravity(board: Board, specials: SpecialBoard, spawn: () => GemValue) {

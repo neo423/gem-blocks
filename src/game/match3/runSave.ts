@@ -4,7 +4,7 @@ import {
   BOARD_ROWS,
   GEM_COLORS,
   SHUFFLES_PER_LEVEL,
-  SPECIAL_ULTIMATE,
+  SPECIAL_BOMB,
   ULTIMATE_GEM
 } from "./balance";
 import type { Board, GemValue, SpecialBoard } from "./types";
@@ -69,7 +69,7 @@ function isRound(round: RoundSave | undefined): round is RoundSave {
     && isIntegerIn(round!.timeLeft, 1, BASE_LEVEL_TIME_SECONDS)
     && isIntegerIn(round!.shufflesLeft, 0, SHUFFLES_PER_LEVEL)
     && isGrid(round!.board, ULTIMATE_GEM)
-    && isGrid(round!.specials, SPECIAL_ULTIMATE)
+    && isGrid(round!.specials, SPECIAL_BOMB)
     && Array.isArray(round!.nextGems)
     && round!.nextGems.length > 0
     && round!.nextGems.every((gem) => isIntegerIn(gem, 0, GEM_COLORS - 1));

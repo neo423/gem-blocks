@@ -11,7 +11,7 @@ vi.mock("phaser", () => ({ default: {
 } }));
 import { Match3Scene } from "../src/game/match3/Match3Scene";
 import { createEmptySpecialBoard, skinTierForLevel } from "../src/game/match3/logic";
-import { SPECIAL_ROW, SPECIAL_COLUMN, SPECIAL_ULTIMATE } from "../src/game/match3/balance";
+import { SPECIAL_BOMB, SPECIAL_ROW, SPECIAL_COLUMN, SPECIAL_ULTIMATE } from "../src/game/match3/balance";
 
 function makeScene() {
   const scene = new Match3Scene() as any;
@@ -115,7 +115,7 @@ describe("match-3 state transitions", () => {
     let overlay: any;
     window.addEventListener("gem-overlay", event => { overlay = (event as CustomEvent).detail; });
     scene.gameOver();
-    expect(overlay).toMatchObject({ button: "再試第 4 關", canRestart: true });
+    expect(overlay).toMatchObject({ title: "時間到！", button: "再試一次", canRestart: true });
     scene.handleUiAction("retry");
     expect(scene).toMatchObject({ level: 4, levelScore: 0, totalScore: 5000, shufflesLeft: 3, state: "playing" });
     scene.gameOver();
@@ -195,6 +195,52 @@ describe("match-3 state transitions", () => {
     });
   });
 
+  test.each([["paused", "pauseGame"], ["over", "gameOver"]])("going home from a %s round offers to continue it", (_name, end) => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value)
+    });
+    const scene = makeScene();
+    scene.totalScore = 3000;
+    scene.resetLevel(5, true);
+    scene.timeLeft = 80;
+    scene[end]();
+    let overlay: any;
+    window.addEventListener("gem-overlay", event => { overlay = (event as CustomEvent).detail; });
+    scene.handleUiAction("home");
+    expect(scene.state).toBe("menu");
+    expect(overlay).toMatchObject({ mode: "menu", button: "繼續第 5 關" });
+    advance(scene, 5000);
+    expect(scene.timeLeft).toBe(80);
+    scene.handleUiAction("continue");
+    expect(scene).toMatchObject({ state: "playing", level: 5, totalScore: 3000, timeLeft: end === "pauseGame" ? 80 : 134 });
+  });
+
+  test("going home is ignored while a round is running", () => {
+    const scene = makeScene();
+    scene.handleUiAction("home");
+    expect(scene.state).toBe("playing");
+  });
+
+  test("swapping two bombs clears a big square, scores once and announces it", () => {
+    const scene = makeScene();
+    scene.audio.playSwap = () => {};
+    scene.animateSwap = (_a: any, _b: any, done: () => void) => done();
+    scene.fireBlast = vi.fn();
+    scene.animateRemoval = vi.fn();
+    scene.board = Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % 6));
+    scene.specials = createEmptySpecialBoard();
+    scene.specials[4][3] = scene.specials[4][4] = SPECIAL_BOMB;
+    let state: any;
+    window.addEventListener("gem-ui", event => { state = (event as CustomEvent).detail; });
+    scene.trySwap({ row: 4, col: 3 }, { row: 4, col: 4 });
+    scene.time.preUpdate();
+    advance(scene, 200);
+    expect(state).toMatchObject({ gained: 25 * 12, swapNotice: "大爆炸！" });
+    expect(scene.fireBlast).toHaveBeenCalledWith({ row: 4, col: 4 }, 2);
+    expect(scene.animateRemoval.mock.calls[0][0].size).toBe(25);
+  });
+
   test("a new round resets the timer instead of carrying the previous fraction", () => {
     const scene = makeScene();
     scene.startTimer();
@@ -206,7 +252,7 @@ describe("match-3 state transitions", () => {
     expect(scene.timeLeft).toBe(149);
   });
 
-  test.each([SPECIAL_ROW, SPECIAL_COLUMN])("a lone directional gem (%i) prevents automatic shuffling", (special) => {
+  test.each([SPECIAL_ROW, SPECIAL_COLUMN, SPECIAL_BOMB])("a lone tappable gem (%i) prevents automatic shuffling", (special) => {
     const scene = makeScene();
     scene.board = Array.from({ length: 10 }, (_, row) =>
       Array.from({ length: 8 }, (_, col) => (row + col) % 6));
@@ -286,6 +332,18 @@ describe("match-3 state transitions", () => {
     window.addEventListener("gem-ui", event => { state = (event as CustomEvent).detail; });
     scene.resolveBoard(1);
     expect(state.specialNotice).toContain(word);
+  });
+
+  test("crossing lines announce the bomb they create", () => {
+    const scene = makeScene();
+    scene.board = Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % 5));
+    [[0, 0], [0, 1], [0, 2], [1, 0], [2, 0]].forEach(([r, c]) => { scene.board[r][c] = 5; });
+    scene.animateRemoval = scene.createGem = scene.pulseCell = () => {};
+    let state: any;
+    window.addEventListener("gem-ui", event => { state = (event as CustomEvent).detail; });
+    scene.resolveBoard(1);
+    expect(state.specialNotice).toContain("炸彈");
+    expect(scene.specials[0][0]).toBe(SPECIAL_BOMB);
   });
 
   test("the tall white gem leaves room between neighboring cells without distortion", () => {

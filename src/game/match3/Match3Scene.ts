@@ -7,6 +7,7 @@ import {
   GEM_COLORS,
   scoreForRemoval,
   SHUFFLES_PER_LEVEL,
+  SPECIAL_BOMB,
   SPECIAL_COLUMN,
   SPECIAL_NONE,
   SPECIAL_ROW,
@@ -27,22 +28,26 @@ import {
   expandRemoval,
   findPlayableHint,
   findRuns,
+  isTapSpecial,
   makeBoard,
   planMatches,
   shuffleBoard,
   skinTierForLevel,
+  specialSwap,
   swapCells,
-  ultimateSwapRemoval,
-  type GravityPlan
+  type GravityPlan,
+  type SpecialSwap,
+  type SpecialSwapKind
 } from "./logic";
 import { createGemTextures, gemTextureKey } from "./gemArt";
+import { formatNumber, formatTime } from "./format";
 import { GemRefillQueue } from "./refillQueue";
 import { downscaleTile, renderScaleFor } from "./resolution";
 import { isWorthContinuing, loadRun, saveRun, type RoundSave } from "./runSave";
 import type { Board, Cell, GemValue, SkinTier, SpecialBoard, OverlayState } from "./types";
 
 type PlayState = "menu" | "playing" | "busy" | "paused" | "over";
-type UiAction = "start" | "continue" | "restart" | "retry" | "next" | "pause" | "resume" | "hint" | "shuffle" | "sound";
+type UiAction = "start" | "continue" | "restart" | "retry" | "next" | "pause" | "resume" | "home" | "hint" | "shuffle" | "sound";
 type RenderBoardOptions = { dropIn?: boolean };
 
 const WIDTH = 560;
@@ -65,6 +70,19 @@ const BOARD_TEXTURE = "board-frame";
 const DISC_TEXTURE = "fx-disc";
 const RING_TEXTURE = "fx-ring";
 const CORONA_SIZE = 120;
+const BOMB_TEXTURE = "bomb-ring";
+const BOMB_SIZE = 64;
+// A board-wide chain can fire dozens of specials at once; a few beams already read as a storm.
+const MAX_BLAST_EFFECTS = 12;
+const SWAP_NOTICES: Record<SpecialSwapKind, string> = {
+  color: "同色全清！",
+  cross: "十字閃電！",
+  bigCross: "超級十字！",
+  bigBomb: "大爆炸！",
+  lineStorm: "閃電風暴！",
+  bombStorm: "炸彈風暴！",
+  clear: "全場清空！"
+};
 // Longest opaque side of each 418px atlas tile; normalize artwork, not its padding.
 const GEM_ATLAS_EXTENTS = [294, 292, 274, 306, 303, 354, 304];
 const GEM_CHARGE_COLORS = [0xff4265, 0xffd64e, 0x39ed9b, 0x4db8ff, 0xd56cff, 0xe9fbff];
@@ -104,7 +122,6 @@ export class Match3Scene extends Phaser.Scene {
   private shufflesLeft = SHUFFLES_PER_LEVEL;
   private timer?: Phaser.Time.TimerEvent;
   private tier: SkinTier = skinTierForLevel(1);
-  private previewImages: string[] = [];
   private boardInputZone?: Phaser.GameObjects.Zone;
   private sparkleTimer?: Phaser.Time.TimerEvent;
   private bestScore = 0;
@@ -193,6 +210,10 @@ export class Match3Scene extends Phaser.Scene {
       this.resumeGame();
       return;
     }
+    if (action === "home") {
+      this.goHome();
+      return;
+    }
     if (action === "hint") {
       this.showHint();
       return;
@@ -222,8 +243,6 @@ export class Match3Scene extends Phaser.Scene {
     this.shufflesLeft = saved?.shufflesLeft ?? SHUFFLES_PER_LEVEL;
     this.tier = skinTierForLevel(level);
     createGemTextures(this, this.tier);
-    // All tiers share the detailed artwork; an empty list selects its DOM preview.
-    this.previewImages = [];
     this.board = saved?.board ?? makeBoard();
     this.specials = saved?.specials ?? createEmptySpecialBoard();
     this.refillQueue = new GemRefillQueue(Math.random, 6, saved?.nextGems);
@@ -292,6 +311,7 @@ export class Match3Scene extends Phaser.Scene {
     this.bakeTexture(BOARD_TEXTURE, WIDTH, HEIGHT, (graphics) => this.drawBoardFrame(graphics));
     this.bakeTexture(DISC_TEXTURE, 64, 64, (graphics) => graphics.fillStyle(0xffffff, 1).fillCircle(32, 32, 31));
     this.bakeTexture(RING_TEXTURE, 128, 128, (graphics) => graphics.lineStyle(8, 0xffffff, 1).strokeCircle(64, 64, 58));
+    this.bakeTexture(BOMB_TEXTURE, BOMB_SIZE, BOMB_SIZE, (graphics) => this.drawBombRing(graphics));
     [true, false].forEach((horizontal) => [0, 1].forEach((phase) => {
       this.bakeTexture(coronaTextureKey(horizontal, phase), CORONA_SIZE, CORONA_SIZE, (graphics) => {
         graphics.translateCanvas(CORONA_SIZE / 2, CORONA_SIZE / 2);
@@ -328,27 +348,31 @@ export class Match3Scene extends Phaser.Scene {
     const y = BOARD_Y - BOARD_PAD;
     const width = BOARD_PIXEL_WIDTH + BOARD_PAD * 2;
     const height = BOARD_PIXEL_HEIGHT + BOARD_PAD * 2;
-    graphics.fillStyle(0x06315b, 0.88);
-    graphics.fillRoundedRect(x + 8, y + 11, width, height, 18);
-    graphics.fillStyle(0x031b37, 0.99);
-    graphics.fillRoundedRect(x, y, width, height, 18);
-    graphics.lineStyle(12, 0x5fdcff, 0.18);
-    graphics.strokeRoundedRect(x - 2, y - 2, width + 4, height + 4, 20);
-    graphics.lineStyle(9, 0xc77a10, 1);
-    graphics.strokeRoundedRect(x, y, width, height, 18);
-    graphics.lineStyle(3, 0xffed86, 1);
-    graphics.strokeRoundedRect(x + 3, y + 3, width - 6, height - 6, 16);
-    graphics.lineStyle(2, 0x65e7ff, 0.52);
-    graphics.strokeRoundedRect(x + 9, y + 9, width - 18, height - 18, 12);
+    // Storybook frame: thick ink outline, gold band, ink inner line, night-blue well.
+    [[10, 0x341a5c, 34], [5, 0xffc629, 29], [-3, 0x341a5c, 22], [-7, 0x101e47, 18]].forEach(([grow, color, radius]) => {
+      graphics.fillStyle(color, 1);
+      graphics.fillRoundedRect(x - grow, y - grow, width + grow * 2, height + grow * 2, radius);
+    });
 
     for (let row = 0; row < BOARD_ROWS; row += 1) {
       for (let col = 0; col < BOARD_COLS; col += 1) {
         const p = this.cellToWorld({ row, col });
-        graphics.fillStyle((row + col) % 2 === 0 ? 0x073b68 : 0x052d55, 0.98);
-        graphics.fillRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 8);
-        graphics.lineStyle(1, 0x79dfff, 0.16);
-        graphics.strokeRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 8);
+        graphics.fillStyle((row + col) % 2 === 0 ? 0x1b2e60 : 0x22386f, 1);
+        graphics.fillRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 12);
       }
+    }
+  }
+
+  private drawBombRing(graphics: Phaser.GameObjects.Graphics) {
+    const center = BOMB_SIZE / 2;
+    graphics.lineStyle(11, 0x341a5c, 1).strokeCircle(center, center, 25);
+    graphics.lineStyle(6, 0xffc629, 1).strokeCircle(center, center, 25);
+    graphics.lineStyle(2, 0xfff6cf, 1).beginPath();
+    graphics.arc(center, center, 26, Math.PI * 1.08, Math.PI * 1.62);
+    graphics.strokePath();
+    for (let stud = 0; stud < 8; stud += 1) {
+      const angle = (Math.PI / 4) * stud + Math.PI / 8;
+      graphics.fillStyle(0x341a5c, 1).fillCircle(center + Math.cos(angle) * 25, center + Math.sin(angle) * 25, 1.9);
     }
   }
 
@@ -441,6 +465,10 @@ export class Match3Scene extends Phaser.Scene {
       this.drawElectricAura(container, gem, value, special === SPECIAL_ROW);
       return;
     }
+    if (special === SPECIAL_BOMB) {
+      this.drawBombBadge(container);
+      return;
+    }
 
     const royalGlow = this.add.circle(0, 0, 39, 0xffd45b, 0.08);
     royalGlow.setStrokeStyle(2, 0xfff1a0, 0.76);
@@ -454,6 +482,57 @@ export class Match3Scene extends Phaser.Scene {
       duration: 620,
       ease: "Sine.easeInOut"
     });
+  }
+
+  private drawBombBadge(container: Phaser.GameObjects.Container) {
+    const glow = this.addDisc(0, 0, 31, 0xff7a1a, 0.4);
+    const ring = this.add.image(0, 0, BOMB_TEXTURE).setDisplaySize(BOMB_SIZE, BOMB_SIZE);
+    const scale = ring.scaleX;
+    const spark = this.add.star(18, -18, 4, 2.5, 8, 0xffffff, 1);
+    container.addAt(glow, 1);
+    container.add([ring, spark]);
+    this.tweens.add({ targets: ring, scaleX: scale * 0.93, scaleY: scale * 0.93, yoyo: true, repeat: -1, duration: 420, ease: "Sine.easeInOut" });
+    this.tweens.add({ targets: glow, alpha: 0.75, yoyo: true, repeat: -1, duration: 420, ease: "Sine.easeInOut" });
+    this.tweens.add({ targets: spark, alpha: 0.3, scale: 0.5, angle: 90, yoyo: true, repeat: -1, duration: 260 });
+  }
+
+  /** A light beam along one row or column, `lines` cells thick. */
+  private fireBeam(cell: Cell, horizontal: boolean, lines = 1) {
+    const p = this.cellToWorld(cell);
+    const x = horizontal ? BOARD_X + BOARD_PIXEL_WIDTH / 2 : p.x;
+    const y = horizontal ? p.y : BOARD_Y + BOARD_PIXEL_HEIGHT / 2;
+    const length = horizontal ? BOARD_PIXEL_WIDTH : BOARD_PIXEL_HEIGHT;
+    const thickness = lines * (GEM_SIZE + GAP);
+    [[0xffc629, 0.55, thickness * 0.8], [0xffffff, 0.95, thickness * 0.32]].forEach(([color, alpha, size]) => {
+      const beam = this.add.rectangle(x, y, length, size, color, alpha).setDepth(89).setAngle(horizontal ? 0 : 90).setScale(0.1, 1);
+      this.tweens.add({ targets: beam, scaleX: 1, duration: 110, ease: "Cubic.easeOut" });
+      this.tweens.add({ targets: beam, scaleY: 0, alpha: 0, delay: 110, duration: 240, ease: "Cubic.easeIn", onComplete: () => beam.destroy() });
+    });
+  }
+
+  private fireBlast(cell: Cell, reach: number) {
+    const p = this.cellToWorld(cell);
+    const radius = (reach + 0.5) * (GEM_SIZE + GAP);
+    const flash = this.addDisc(p.x, p.y, radius * 0.3, 0xffc629, 0.8).setDepth(89);
+    this.tweens.add({
+      targets: flash, displayWidth: radius * 2, displayHeight: radius * 2, alpha: 0,
+      duration: 320, ease: "Cubic.easeOut", onComplete: () => flash.destroy()
+    });
+    this.expandRing(p.x, p.y, radius * 0.4, radius * 1.25, 0xffffff, 0.95, 90, 380, "Expo.easeOut");
+  }
+
+  /** Shows what each triggered special is clearing. Call before the specials are replaced or removed. */
+  private fireSpecials(keys: Iterable<number>) {
+    let fired = 0;
+    for (const key of keys) {
+      const cell = cellFromKey(key);
+      const special = this.specials[cell.row][cell.col];
+      if (!isTapSpecial(special)) continue;
+      if (special === SPECIAL_BOMB) this.fireBlast(cell, 1);
+      else this.fireBeam(cell, special === SPECIAL_ROW);
+      fired += 1;
+      if (fired === MAX_BLAST_EFFECTS) return;
+    }
   }
 
   private drawElectricAura(
@@ -622,7 +701,7 @@ export class Match3Scene extends Phaser.Scene {
       return;
     }
     const tappedSpecial = this.specials[cell.row][cell.col];
-    if (!this.selected && tappedSpecial !== SPECIAL_NONE && tappedSpecial !== SPECIAL_ULTIMATE) {
+    if (!this.selected && isTapSpecial(tappedSpecial)) {
       this.detonateSpecial(cell);
       return;
     }
@@ -692,9 +771,9 @@ export class Match3Scene extends Phaser.Scene {
       swapCells(this.board, a, b);
       swapCells(this.specials, a, b);
       this.swapGemContainers(a, b);
-      const ultimateRemoval = ultimateSwapRemoval(this.board, this.specials, a, b);
-      if (ultimateRemoval) {
-        this.resolveUltimateSwap(ultimateRemoval, a, b);
+      const swap = specialSwap(this.board, this.specials, a, b);
+      if (swap) {
+        this.resolveSpecialSwap(swap, a, b);
         return;
       }
       if (anyMatch(this.board)) {
@@ -747,18 +826,15 @@ export class Match3Scene extends Phaser.Scene {
     this.gems.set(keyB, gemA);
   }
 
-  private resolveUltimateSwap(initialRemoval: Set<number>, a: Cell, b: Cell) {
+  private resolveSpecialSwap(swap: SpecialSwap, a: Cell, b: Cell) {
     this.pendingSwap = [];
     const aIsUltimate = this.specials[a.row][a.col] === SPECIAL_ULTIMATE;
     const bIsUltimate = this.specials[b.row][b.col] === SPECIAL_ULTIMATE;
     const source = aIsUltimate ? a : b;
     const target = aIsUltimate ? b : a;
     const targetValue = aIsUltimate && bIsUltimate ? ULTIMATE_GEM : this.board[target.row][target.col];
-
-    const chainSpecials = this.specials.map((row) => [...row]) as SpecialBoard;
-    chainSpecials[a.row][a.col] = aIsUltimate ? SPECIAL_NONE : chainSpecials[a.row][a.col];
-    chainSpecials[b.row][b.col] = bIsUltimate ? SPECIAL_NONE : chainSpecials[b.row][b.col];
-    const removeSet = expandRemoval(initialRemoval, new Set(), chainSpecials);
+    const removeSet = swap.remove;
+    this.specials = swap.specials;
     const fxPlan = removalFxPlan(removeSet.size, 2);
     const gained = scoreForRemoval(removeSet.size, 1);
 
@@ -766,9 +842,16 @@ export class Match3Scene extends Phaser.Scene {
     this.totalScore += gained;
     this.highestCombo = Math.max(this.highestCombo, 1);
     this.updateBest(false);
-    this.updateUi({ combo: 1, gained });
+    this.updateUi({ combo: 1, gained, swapNotice: SWAP_NOTICES[swap.kind] });
     this.audio.playBlast();
-    this.animateColorLightning(source, removeSet, targetValue);
+    if (aIsUltimate || bIsUltimate) {
+      this.animateColorLightning(source, removeSet, targetValue);
+    } else if (swap.kind === "bigBomb") {
+      this.fireBlast(b, 2);
+    } else {
+      [true, false].forEach((horizontal) => this.fireBeam(b, horizontal, swap.kind === "bigCross" ? 3 : 1));
+    }
+    this.fireSpecials(removeSet);
     this.time.delayedCall(110, () => {
       this.animateRemoval(removeSet, fxPlan, 2, () => this.settleAfterRemoval(removeSet, 2));
     });
@@ -833,12 +916,14 @@ export class Match3Scene extends Phaser.Scene {
     this.highestCombo = Math.max(this.highestCombo, combo);
     this.updateBest(false);
     const specialNotice = plan.creations.some(({ special }) => special === SPECIAL_ULTIMATE)
-      ? "終極星鑽誕生！交換可清除同色寶石"
-      : plan.creations.some(({ special }) => special === SPECIAL_ROW)
-        ? "橫向閃電誕生！點一下清除整個橫排"
-        : plan.creations.some(({ special }) => special === SPECIAL_COLUMN)
-          ? "直向閃電誕生！點一下清除整個直排"
-          : undefined;
+      ? "星鑽！跟旁邊交換，同色全清"
+      : plan.creations.some(({ special }) => special === SPECIAL_BOMB)
+        ? "炸彈！點一下炸開周圍一圈"
+        : plan.creations.some(({ special }) => special === SPECIAL_ROW)
+          ? "閃電！點一下清掉整個橫排"
+          : plan.creations.some(({ special }) => special === SPECIAL_COLUMN)
+            ? "閃電！點一下清掉整個直排"
+            : undefined;
     this.updateUi({ combo, gained, specialNotice });
 
     if ([...plan.matched].some((key) => {
@@ -847,6 +932,7 @@ export class Match3Scene extends Phaser.Scene {
     })) {
       this.audio.playBlast();
     }
+    this.fireSpecials(new Set([...plan.matched, ...removeSet]));
     if (plan.creations.length > 0) {
       this.audio.playSpecialCreated();
     }
@@ -1000,7 +1086,7 @@ export class Match3Scene extends Phaser.Scene {
 
   private detonateSpecial(cell: Cell) {
     const special = this.specials[cell.row][cell.col];
-    if (this.state !== "playing" || special === SPECIAL_NONE || special === SPECIAL_ULTIMATE) {
+    if (this.state !== "playing" || !isTapSpecial(special)) {
       return;
     }
     this.state = "busy";
@@ -1014,6 +1100,7 @@ export class Match3Scene extends Phaser.Scene {
     this.highestCombo = Math.max(this.highestCombo, 1);
     this.updateBest(false);
     this.updateUi({ combo: 1, gained });
+    this.fireSpecials(removeSet);
     this.animateRemoval(removeSet, fxPlan, 2, () => {
       this.settleAfterRemoval(removeSet, 2);
     });
@@ -1105,9 +1192,9 @@ export class Match3Scene extends Phaser.Scene {
     if (!silent) this.audio.playSelect();
     this.dispatchOverlay({
       mode: "pause",
-      title: "已暫停",
-      text: "寶石礦脈先穩住，準備好再繼續。",
-      button: "繼續遊戲"
+      title: "休息一下",
+      text: `時間停在 ${formatTime(this.timeLeft)}，準備好再繼續。`,
+      button: "繼續玩"
     });
     this.updateUi();
   }
@@ -1132,16 +1219,11 @@ export class Match3Scene extends Phaser.Scene {
     this.audio.playLevelClear();
     this.updateBest(true);
     saveRun({ level: this.level + 1, totalAtLevelStart: this.totalScore });
-    const nextTier = skinTierForLevel(this.level + 1);
     this.dispatchOverlay({
       mode: "level",
-      title: "關卡完成",
-      text:
-        nextTier.key !== this.tier.key
-          ? `下一關解鎖「${nextTier.name}」。`
-          : `目前寶石系列：${this.tier.name}。`,
-      big: `總分 ${this.totalScore}`,
-      button: `進入第 ${this.level + 1} 關`
+      title: "過關！",
+      text: `第 ${this.level + 1} 關目標 ${formatNumber(targetForLevel(this.level + 1))} 分`,
+      button: "下一關"
     });
     this.updateUi();
   }
@@ -1155,13 +1237,23 @@ export class Match3Scene extends Phaser.Scene {
     saveRun({ level: this.level, totalAtLevelStart: this.totalAtLevelStart });
     this.dispatchOverlay({
       mode: "gameover",
-      title: "時間到",
-      text: `第 ${this.level} 關還差 ${this.target - this.levelScore} 分，再挑戰一次！`,
-      big: `總分 ${this.totalScore}`,
-      button: this.level === 1 ? "再試一次" : `再試第 ${this.level} 關`,
+      title: this.levelScore >= this.target * 0.7 ? "差一點！" : "時間到！",
+      text: `再 ${formatNumber(this.target - this.levelScore)} 分就過第 ${this.level} 關`,
+      button: "再試一次",
       canRestart: this.level > 1
     });
     this.updateUi();
+  }
+
+  /** Leaves a paused or finished round; its progress is already saved, so the menu offers to continue it. */
+  private goHome() {
+    if (this.state !== "paused" && this.state !== "over") {
+      return;
+    }
+    this.state = "menu";
+    this.clearTimer();
+    this.audio.playSelect();
+    this.showMenu();
   }
 
   private showMenu() {
@@ -1170,8 +1262,7 @@ export class Match3Scene extends Phaser.Scene {
     this.dispatchOverlay({
       mode: "menu",
       title: "寶石方塊",
-      text: "交換相鄰寶石，湊三連以上消除。關卡越高，礦脈會出現更稀有的寶石。",
-      big: "Gem Blocks",
+      text: "滑動寶石，三顆排成一線就消除",
       button: canContinue ? `繼續第 ${run.level} 關` : "開始遊戲",
       canContinue,
       canRestart: canContinue
@@ -1345,7 +1436,7 @@ export class Match3Scene extends Phaser.Scene {
     this.expandRing(p.x, p.y, 10, 45, color, 0.9, 82, 360, "Cubic.easeOut");
   }
 
-  private updateUi(extra: { combo?: number; gained?: number; specialNotice?: string } = {}) {
+  private updateUi(extra: { combo?: number; gained?: number; specialNotice?: string; swapNotice?: string } = {}) {
     window.dispatchEvent(
       new CustomEvent("gem-ui", {
         detail: {
@@ -1355,15 +1446,11 @@ export class Match3Scene extends Phaser.Scene {
           target: this.target,
           timeLeft: this.timeLeft,
           shufflesLeft: this.shufflesLeft,
-          tierName: this.tier.name,
-          previewImages: this.previewImages,
           bestScore: this.bestScore,
           bestLevel: this.bestLevel,
           audioEnabled: this.audio.enabled,
           state: this.state,
           progress: Math.min(1, this.levelScore / this.target),
-          nextGems: this.refillQueue.preview(),
-          previewRevision: this.refillQueue.revision,
           ...extra
         }
       })

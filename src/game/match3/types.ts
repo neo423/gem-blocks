@@ -1,5 +1,5 @@
 export type GemValue = -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6;
-export type SpecialValue = 0 | 1 | 2 | 3;
+export type SpecialValue = 0 | 1 | 2 | 3 | 4;
 
 export type Cell = {
   row: number;
@@ -50,7 +50,6 @@ export type OverlayState = {
   mode: "menu" | "pause" | "level" | "gameover";
   title: string;
   text: string;
-  big?: string;
   button: string;
   canContinue?: boolean;
   canRestart?: boolean;

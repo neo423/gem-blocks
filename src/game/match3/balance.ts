@@ -11,6 +11,7 @@ export const SPECIAL_NONE = 0;
 export const SPECIAL_ROW = 1;
 export const SPECIAL_COLUMN = 2;
 export const SPECIAL_ULTIMATE = 3;
+export const SPECIAL_BOMB = 4;
 
 export const SHUFFLES_PER_LEVEL = 3;
 export const BASE_LEVEL_TIME_SECONDS = 150;

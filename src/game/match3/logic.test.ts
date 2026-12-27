@@ -6,10 +6,12 @@ import {
   createEmptySpecialBoard,
   expandRemoval,
   findHint,
+  findPlayableHint,
   findRuns,
   makeBoard,
   planMatches,
   skinTierForLevel,
+  specialSwap,
   swapWouldMatch,
   ultimateSwapRemoval
 } from "./logic";
@@ -17,12 +19,13 @@ import {
   BOARD_COLS,
   BOARD_ROWS,
   EMPTY_GEM,
+  SPECIAL_BOMB,
   SPECIAL_COLUMN,
   SPECIAL_NONE,
   SPECIAL_ROW,
   SPECIAL_ULTIMATE
 } from "./balance";
-import type { Board } from "./types";
+import type { Board, GemValue, SpecialValue } from "./types";
 
 describe("match-3 logic", () => {
   test("finds horizontal and vertical runs of three or more gems", () => {
@@ -152,6 +155,94 @@ describe("match-3 logic", () => {
     const removal = ultimateSwapRemoval(board, specials, { row: 0, col: 0 }, { row: 0, col: 1 });
 
     expect(removal?.size).toBe(BOARD_ROWS * BOARD_COLS);
+  });
+
+  describe("bombs", () => {
+    const quiet = (): Board => Array.from({ length: BOARD_ROWS }, (_, row) =>
+      Array.from({ length: BOARD_COLS }, (_, col) => ((row * 2 + col) % 5) as GemValue));
+    const paint = (board: Board, cells: number[][]) => {
+      cells.forEach(([row, col]) => { board[row][col] = 5; });
+      return board;
+    };
+
+    test.each([
+      ["L", [[3, 2], [4, 2], [5, 2], [5, 3], [5, 4]], [5, 2]],
+      ["T", [[3, 2], [3, 3], [3, 4], [4, 3], [5, 3]], [3, 3]],
+      ["plus", [[4, 2], [4, 3], [4, 4], [3, 3], [5, 3]], [4, 3]],
+      ["L with a line of four", [[2, 2], [3, 2], [4, 2], [5, 2], [5, 3], [5, 4]], [5, 2]]
+    ])("a %s shape makes exactly one bomb where the lines meet", (_name, cells, [row, col]) => {
+      const plan = planMatches(findRuns(paint(quiet(), cells as number[][])), [{ row: 3, col: 2 }]);
+      expect(plan.creations).toEqual([{ row, col, special: SPECIAL_BOMB }]);
+      expect(plan.matched.size).toBe(cells.length);
+    });
+
+    test("a line of five still earns the star gem even when another line crosses it", () => {
+      const board = paint(quiet(), [[4, 1], [4, 2], [4, 3], [4, 4], [4, 5], [5, 3], [6, 3]]);
+      expect(planMatches(findRuns(board)).creations).toEqual([{ row: 4, col: 3, special: SPECIAL_ULTIMATE }]);
+    });
+
+    test("clears the ring around it, stays inside the board and sets off neighbors", () => {
+      const specials = createEmptySpecialBoard();
+      specials[0][0] = SPECIAL_BOMB;
+      expect(expandRemoval(new Set([0]), new Set(), specials).size).toBe(4);
+      specials[4][4] = SPECIAL_BOMB;
+      specials[5][5] = SPECIAL_ROW;
+      expect(expandRemoval(new Set([cellKey({ row: 4, col: 4 })]), new Set(), specials).size).toBe(9 + BOARD_COLS - 3);
+    });
+  });
+
+  describe("swapping two special gems", () => {
+    const a = { row: 4, col: 3 };
+    const b = { row: 4, col: 4 };
+    const swap = (first: SpecialValue, second: SpecialValue) => {
+      const board: Board = Array.from({ length: BOARD_ROWS }, (_, row) =>
+        Array.from({ length: BOARD_COLS }, (_, col) => ((row * 2 + col) % 5) as GemValue));
+      const specials = createEmptySpecialBoard();
+      ([[a, first], [b, second]] as const).forEach(([cell, special]) => {
+        specials[cell.row][cell.col] = special;
+        if (special === SPECIAL_ULTIMATE) board[cell.row][cell.col] = 6;
+      });
+      return { board, result: specialSwap(board, specials, a, b) };
+    };
+
+    test.each([
+      ["two lightnings", SPECIAL_ROW, SPECIAL_ROW, "cross", 17],
+      ["lightning and bomb", SPECIAL_BOMB, SPECIAL_COLUMN, "bigCross", 3 * 8 + 3 * 10 - 9],
+      ["two bombs", SPECIAL_BOMB, SPECIAL_BOMB, "bigBomb", 25],
+      ["two star gems", SPECIAL_ULTIMATE, SPECIAL_ULTIMATE, "clear", 80]
+    ] as const)("%s", (_name, first, second, kind, size) => {
+      expect(swap(first, second).result).toMatchObject({ kind });
+      expect(swap(first, second).result!.remove.size).toBe(size);
+      expect(swap(second, first).result!.remove.size).toBe(size);
+    });
+
+    test.each([[SPECIAL_ROW, "lineStorm"], [SPECIAL_BOMB, "bombStorm"]] as const)(
+      "a star gem arms every gem of its partner's color (%i)", (partner, kind) => {
+        const { board, result } = swap(SPECIAL_ULTIMATE, partner);
+        const plain = swap(SPECIAL_ULTIMATE, SPECIAL_NONE).result!;
+        expect(result!.kind).toBe(kind);
+        expect(plain.kind).toBe("color");
+        expect(result!.remove.size).toBeGreaterThan(plain.remove.size * 2);
+        const color = board[b.row][b.col];
+        board.forEach((row, r) => row.forEach((gem, c) => {
+          if (gem === color) expect(result!.specials[r][c]).not.toBe(SPECIAL_NONE);
+        }));
+      });
+
+    test("one special next to an ordinary gem still needs a match", () => {
+      expect(swap(SPECIAL_BOMB, SPECIAL_NONE).result).toBeNull();
+      expect(swap(SPECIAL_NONE, SPECIAL_NONE).result).toBeNull();
+    });
+
+    test("the hint points at a pair before a lone special", () => {
+      const board = makeBoard(() => 0.42);
+      const specials = createEmptySpecialBoard();
+      specials[0][0] = SPECIAL_BOMB;
+      expect(findPlayableHint(board, specials)).toEqual([{ row: 0, col: 0 }]);
+      specials[7][2] = SPECIAL_ROW;
+      specials[8][2] = SPECIAL_BOMB;
+      expect(findPlayableHint(board, specials)).toEqual([{ row: 7, col: 2 }, { row: 8, col: 2 }]);
+    });
   });
 
   test("applies gravity and refills empty cells from the top", () => {
