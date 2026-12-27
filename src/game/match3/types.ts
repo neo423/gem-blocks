@@ -41,6 +41,10 @@ export type SkinTier = {
   rimLight: number;
 };
 
+/** 冒險, 限時衝分, 每日一題 and 悠閒玩. */
+export type GameMode = "adventure" | "rush" | "daily" | "relax";
+export type ExtraMode = Exclude<GameMode, "adventure">;
+
 /** A level in progress, captured only while the board is settled. */
 export type RoundSave = {
   level: number;
@@ -52,6 +56,20 @@ export type RoundSave = {
   specials: SpecialBoard;
   ice: IceBoard;
   nextGems: GemValue[];
+  /** Seconds left, in the timed game only. */
+  timeLeft?: number;
+  /** Which day's puzzle this is and where its random stream stands, in the daily puzzle only. */
+  day?: number;
+  dice?: number;
+};
+
+/** The last daily puzzle the player cleared, and how many days in a row they have done so. */
+export type DailyRecord = { day: number; stars: number; score: number; streak: number };
+
+export type ModeRecords = {
+  rush: { best: number; round?: RoundSave };
+  daily: DailyRecord & { round?: RoundSave };
+  relax: { round?: RoundSave };
 };
 
 /** Everything the player keeps. `stars` and `scores` hold the best result of each level. */
@@ -63,15 +81,21 @@ export type Adventure = {
 };
 
 export type UiAction =
-  | "home" | "map" | "goal" | "play" | "continue"
+  | "home" | "map" | "open" | "goal" | "play" | "continue"
   | "pause" | "resume" | "hint" | "shuffle" | "sound";
 
 export type GoalProgress = { goal: LevelGoal; left: number };
 
 /** What the page needs to draw while a level is being played. */
 export type UiState = {
+  game: GameMode;
   level: number;
+  moves: number;
   movesLeft: number;
+  /** Whole seconds, counted down in the timed game only. */
+  timeLeft: number;
+  /** Best score before this round, in the timed game only. */
+  best: number;
   goals: GoalProgress[];
   score: number;
   starScores: number[];
@@ -82,18 +106,25 @@ export type UiState = {
   gained?: number;
   specialNotice?: string;
   swapNotice?: string;
+  timeBonus?: number;
 };
 
 export type OverlayState = {
+  game: GameMode;
   mode: "menu" | "map" | "goal" | "pause" | "level" | "gameover";
   title: string;
   text: string;
   button: string;
-  /** What the main button does, and the level it applies to. */
+  /** What the main button does in `game`, and the level it applies to. */
   action: UiAction;
   level: number;
   unlocked: number;
   stars: number[];
   goals?: GoalProgress[];
-  result?: { score: number; stars: number; newBest: boolean; note: string };
+  tip?: string;
+  /** Best score of the timed game, shown before it starts. */
+  best?: number;
+  /** One short line per mode on the home screen. */
+  notes?: Record<ExtraMode, string>;
+  result?: { score: number; stars?: number; newBest: boolean; note: string };
 };

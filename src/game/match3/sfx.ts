@@ -91,6 +91,18 @@ export function iceSfx(mixer: Mixer, at: number) {
   });
 }
 
+/** One dry wood-block knock per second at the end of a timed game. */
+export function tickSfx(mixer: Mixer, at: number) {
+  playPluck(mixer, mixer.sfx, { frequency: midiToFrequency(84), at, duration: 0.09, gain: 0.2 });
+}
+
+/** Two quick rising notes: more time on the clock. */
+export function timeBonusSfx(mixer: Mixer, at: number) {
+  run([79, 86], 0.09, (frequency, offset) => {
+    playGlass(mixer, mixer.sfx, { frequency, at: at + 0.12 + offset, duration: 0.45, gain: 0.13 });
+  });
+}
+
 export function levelStartSfx(mixer: Mixer, at: number) {
   run([67, 72, 76, 79], 0.085, (frequency, offset) => {
     playPluck(mixer, mixer.sfx, { frequency, at: at + offset, duration: 0.45, gain: 0.13 });

@@ -19,13 +19,15 @@
     <main id="app" class="game-shell">
       <section id="hud" class="top-hud" aria-label="遊戲狀態">
         <div class="hud-row">
+          <img id="hud-face" class="hud-face" src="/assets/faces/penguin.webp" alt="" />
           <div id="moves-well" class="moves-well">
-            <span class="moves-label">剩餘步數</span>
+            <span id="moves-label" class="moves-label">剩餘步數</span>
             <span id="ui-moves" class="hud-moves">20</span>
           </div>
           <div class="hud-goal">
-            <h2 class="level-badge">第 <span id="ui-level">1</span> 關目標</h2>
+            <h2 id="ui-heading" class="level-badge">第 1 關目標</h2>
             <ul id="ui-goals" class="hud-goals"></ul>
+            <strong id="ui-score" class="hud-score">0</strong>
           </div>
           <button id="pause-btn" class="icon-button" type="button" aria-label="暫停">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 6v12M15.500 6v12" stroke-width="4.500"/></svg>
@@ -48,7 +50,7 @@
           <span class="control-label">提示</span>
         </button>
         <div id="buddy" class="buddy">
-          <img src="/assets/faces/dog.webp" alt="" />
+          <img id="buddy-face" src="/assets/faces/dog.webp" alt="" />
           <p id="buddy-text" aria-live="polite"></p>
         </div>
         <button id="shuffle-btn" class="control-button" type="button">
@@ -71,14 +73,19 @@
           <div class="overlay-sheet">
             <section id="overlay-result" class="round-result hidden" aria-label="本關成績">
               <p id="new-record" class="record-badge hidden">新紀錄！</p>
-              <span class="result-label">這關拿到</span>
+              <span id="result-label" class="result-label">這關拿到</span>
               <strong id="result-score" class="result-score">0</strong>
               <span id="result-note" class="result-label"></span>
             </section>
             <p id="overlay-text" class="overlay-text"></p>
             <ul id="overlay-goals" class="overlay-goals hidden"></ul>
-            <p id="overlay-tip" class="overlay-tip hidden">在冰塊旁邊消除寶石，冰就會碎</p>
+            <p id="overlay-tip" class="overlay-tip hidden"></p>
             <button id="overlay-button" class="button-main" type="button" disabled>載入中…</button>
+            <div id="mode-tiles" class="mode-tiles">
+              <button class="mode-tile" type="button" data-game="rush"><img src="/assets/faces/dragon.webp" alt="" /><strong>限時衝分</strong><span></span></button>
+              <button class="mode-tile" type="button" data-game="daily"><img src="/assets/faces/wizard.webp" alt="" /><strong>每日一題</strong><span></span></button>
+              <button class="mode-tile" type="button" data-game="relax"><img src="/assets/faces/penguin.webp" alt="" /><strong>悠閒玩</strong><span></span></button>
+            </div>
             <div class="button-row">
               <button id="rules-button" class="button-plain" type="button">怎麼玩</button>
               <button id="overlay-sound" class="button-plain sound-toggle" type="button" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path class="sound-waves" d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="sound-mute" d="M16 9.500l5 5M21 9.500l-5 5"/></svg><span class="sound-label">聲音 開</span></button>

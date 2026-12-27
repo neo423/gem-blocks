@@ -9,7 +9,7 @@ const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const manifest = readFileSync(new URL("../public/manifest.webmanifest", import.meta.url), "utf8");
 describe("Gem Kingdom UI contract", () => {
   test("shows the moves left, the level, its goals and the star scores", () => {
-    ['class="top-hud"', 'id="ui-level"', 'id="ui-goals"', 'id="ui-stars"'].forEach((part) => expect(html).toContain(part));
+    ['class="top-hud"', 'id="ui-heading"', 'id="ui-goals"', 'id="ui-stars"'].forEach((part) => expect(html).toContain(part));
     expect(html.match(/id="ui-moves"/g)).toHaveLength(1);
   });
 
@@ -22,7 +22,7 @@ describe("Gem Kingdom UI contract", () => {
     expect(html.match(/class="[^"]*sound-toggle"/g)).toHaveLength(2);
     expect(main).toContain('button.addEventListener("click", () => dispatchAction("sound"))');
     expect(main).toContain('ui.homeButton.addEventListener("click", () => dispatchAction("home"))');
-    expect(main).toContain('ui.mapButton.addEventListener("click", () => dispatchAction("map"))');
+    expect(main).toContain('ui.mapButton.addEventListener("click", () => dispatchAction(wayBack()))');
     expect(main).toContain('ui.replayButton.addEventListener("click", () => dispatchAction("play"))');
   });
 
@@ -74,7 +74,7 @@ describe("Gem Kingdom UI contract", () => {
 
   test("the bundled font contains every character the interface can show", () => {
     const covered = new Set(readFileSync(new URL("../scripts/ui-font-characters.txt", import.meta.url), "utf8"));
-    const sources = ["../src/map.ts", "../src/goalView.ts", "../src/game/match3/levels.ts"]
+    const sources = ["../src/map.ts", "../src/goalView.ts", "../src/game/match3/levels.ts", "../src/game/match3/daily.ts"]
       .map((file) => readFileSync(new URL(file, import.meta.url), "utf8"));
     const shown = [html, main, scene, ...sources].join("").replace(/^\s*(\/\/|\/?\*).*$/gm, "");
     expect([...new Set(shown)].filter((char) => char > "~" && !covered.has(char))).toEqual([]);

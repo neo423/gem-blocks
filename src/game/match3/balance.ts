@@ -15,6 +15,10 @@ export const SPECIAL_BOMB = 4;
 
 export const SHUFFLES_PER_LEVEL = 3;
 
+/** The timed game starts with, and never holds more than, this much time. */
+export const RUSH_SECONDS = 90;
+export const RUSH_BONUS_SECONDS = 3;
+
 export const GEM_SCORE = 12;
 export const COMBO_BONUS = 0.45;
 

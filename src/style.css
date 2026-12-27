@@ -271,6 +271,35 @@ a:focus-visible {
   50% { transform: scale(1.06); }
 }
 
+.moves-well.is-bumped:not(.is-low) {
+  animation: goal-bump 0.35s ease-out;
+}
+
+.hud-face,
+.hud-score,
+[data-game="relax"] .moves-well,
+[data-game="relax"] .control-count {
+  display: none;
+}
+
+[data-game="relax"] .hud-face {
+  display: block;
+  width: 72px;
+  height: 72px;
+  flex: none;
+  border: var(--outline);
+  border-radius: 19px;
+}
+
+[data-game="rush"] .hud-score,
+[data-game="relax"] .hud-score {
+  display: block;
+  font-size: 38px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
 .hud-goal {
   flex: 1;
   min-width: 0;
@@ -355,6 +384,16 @@ a:focus-visible {
   height: 100%;
   background: var(--gold);
   transition: width 0.25s ease-out;
+}
+
+[data-game="rush"] #ui-progress {
+  background: #e2571c;
+  transition: width 1s linear;
+}
+
+[data-game="rush"] #ui-stars,
+[data-game="relax"] #ui-stars {
+  display: none;
 }
 
 #ui-stars .star {
@@ -482,6 +521,12 @@ canvas {
   font-size: 15px;
   line-height: 1.35;
   text-wrap: balance;
+}
+
+/* The timed game's tips are short enough to break only at punctuation. */
+[data-game="rush"] .buddy p {
+  overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 
 .buddy.is-excited {
@@ -658,6 +703,10 @@ canvas {
   font-size: 16px;
 }
 
+.result-label:empty {
+  display: none;
+}
+
 .result-score {
   font-size: 50px;
   font-weight: 900;
@@ -764,10 +813,13 @@ canvas {
 .overlay:not([data-mode="pause"]) #overlay-sound,
 .overlay:not([data-mode="pause"]):not([data-mode="menu"]) #rules-button,
 .overlay:not([data-mode="menu"]) #privacy-link,
-.overlay:not([data-mode="pause"]):not([data-mode="level"]) #replay-button,
-.overlay[data-mode="menu"] .overlay-tip,
-.overlay[data-mode="menu"] #map-button {
+.overlay:not([data-mode="menu"]) .mode-tiles,
+.overlay[data-mode="menu"] .overlay-tip {
   display: none;
+}
+
+#replay-button.hidden + #map-button {
+  grid-column: 1 / -1;
 }
 
 .overlay[data-mode="pause"] .button-row {
@@ -1070,6 +1122,50 @@ canvas {
   align-self: center;
 }
 
+.mode-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.mode-tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  padding: 9px 3px 13px;
+  border: var(--outline);
+  border-radius: 21px;
+  background: var(--lilac);
+  box-shadow: inset 0 -5px 0 var(--lilac-edge);
+}
+
+.mode-tile:active {
+  box-shadow: none;
+  transform: translateY(2px);
+}
+
+.mode-tile img {
+  width: 62px;
+  height: 62px;
+  border: var(--outline);
+  border-radius: 17px;
+}
+
+.mode-tile strong {
+  margin-top: 5px;
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1.25;
+}
+
+.mode-tile span {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 /* How to play */
 .rules-panel {
   position: fixed;
@@ -1351,6 +1447,36 @@ canvas {
     min-height: 46px;
   }
 
+  .mode-tile {
+    padding: 6px 2px 10px;
+    border-radius: 18px;
+  }
+
+  .mode-tile img {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+  }
+
+  .mode-tile strong {
+    margin-top: 3px;
+    font-size: 16px;
+  }
+
+  .mode-tile span {
+    font-size: 12px;
+  }
+
+  [data-game="relax"] .hud-face {
+    width: 58px;
+    height: 58px;
+  }
+
+  [data-game="rush"] .hud-score,
+  [data-game="relax"] .hud-score {
+    font-size: 31px;
+  }
+
   .rules-panel {
     align-items: start;
   }
@@ -1372,6 +1498,28 @@ canvas {
 }
 
 @media (max-width: 350px) {
+  .hud-goals {
+    gap: 2px 9px;
+  }
+
+  .hud-target {
+    --gem: 24px;
+    gap: 3px;
+  }
+
+  .hud-target .star {
+    width: 23px;
+    height: 23px;
+  }
+
+  .hud-target strong {
+    font-size: 20px;
+  }
+
+  .mode-tile span {
+    font-size: 11px;
+  }
+
   .hud-goals.is-crowded {
     gap: 5px;
   }

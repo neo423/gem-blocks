@@ -4,6 +4,8 @@ import {
   BOARD_ROWS,
   EMPTY_GEM,
   GEM_COLORS,
+  RUSH_BONUS_SECONDS,
+  RUSH_SECONDS,
   scoreForRemoval,
   SHUFFLES_PER_LEVEL,
   SPECIAL_BOMB,
@@ -41,13 +43,18 @@ import {
 } from "./logic";
 import { createGemTextures, gemTextureKey } from "./gemArt";
 import { formatNumber } from "./format";
-import { countDownGoals, goalAmount, goalsMet, iceForLevel, LEVELS, MOVE_BONUS, starsForScore } from "./levels";
+import {
+  countDownGoals, FREE_PLAY, goalAmount, goalsMet, iceForLevel, LEVELS, MOVE_BONUS, starsForScore, type Level
+} from "./levels";
+import { dailyLevel, dailySeed, dayLabel, dayNumber } from "./daily";
+import { currentStreak, loadModes, recordDaily, saveModes } from "./modesSave";
+import { SeededRandom } from "./seededRandom";
 import { findBestHint } from "./hint";
 import { GemRefillQueue } from "./refillQueue";
 import { downscaleTile, renderScaleFor } from "./resolution";
 import { loadAdventure, saveAdventure } from "./adventureSave";
 import type {
-  Adventure, Board, Cell, GemValue, IceBoard, OverlayState, RoundSave, SkinTier, SpecialBoard, UiAction, UiState
+  Adventure, Board, Cell, ExtraMode, GameMode, GemValue, IceBoard, OverlayState, RoundSave, SkinTier, SpecialBoard, UiAction, UiState
 } from "./types";
 
 type PlayState = "menu" | "playing" | "busy" | "paused" | "over";
@@ -115,7 +122,11 @@ export class Match3Scene extends Phaser.Scene {
   private selectionRing?: Phaser.GameObjects.Arc;
   private dragStart?: { cell: Cell; x: number; y: number; consumed: boolean };
   private pendingSwap: Cell[] = [];
+  private gameMode: GameMode = "adventure";
   private level = 1;
+  /** The date of the daily puzzle being played, which may be yesterday just after midnight. */
+  private day = dayNumber();
+  private timeLeft = 0;
   private score = 0;
   private movesLeft = LEVELS[0].moves;
   private goalsLeft = LEVELS[0].goals.map((goal) => goal.count);
@@ -124,11 +135,14 @@ export class Match3Scene extends Phaser.Scene {
   private boardInputZone?: Phaser.GameObjects.Zone;
   private sparkleTimer?: Phaser.Time.TimerEvent;
   private adventure: Adventure = loadAdventure();
+  private records = loadModes();
+  /** Set in the daily puzzle only, where everyone must get the same gems. */
+  private dice?: SeededRandom;
   private audio = new GemAudio();
   private refillQueue = new GemRefillQueue();
   private actionHandler = (event: Event) => {
-    const { action, level } = (event as CustomEvent<{ action: UiAction; level?: number }>).detail;
-    this.handleUiAction(action, level);
+    const { action, level, game } = (event as CustomEvent<{ action: UiAction; level?: number; game?: GameMode }>).detail;
+    this.handleUiAction(action, level, game);
   };
   private visibilityHandler = () => {
     if (document.hidden) {
@@ -167,14 +181,37 @@ export class Match3Scene extends Phaser.Scene {
     this.updateUi();
   }
 
-  private handleUiAction(action: UiAction, level = this.level) {
+  /** The timed game runs on the real clock, through cascades too, but never while paused. */
+  update(_time: number, delta: number) {
+    if (this.gameMode !== "rush" || (this.state !== "playing" && this.state !== "busy") || this.pauseWhenSettled) {
+      return;
+    }
+    const before = Math.ceil(this.timeLeft);
+    this.timeLeft = Math.max(0, this.timeLeft - Math.min(delta, 250) / 1000);
+    if (this.isTimeUp() && this.state === "playing") {
+      this.finishRush();
+      return;
+    }
+    const seconds = Math.ceil(this.timeLeft);
+    if (seconds !== before) {
+      if (seconds > 0 && seconds <= 5) this.audio.playTick();
+      this.updateUi();
+    }
+  }
+
+  private isTimeUp() {
+    return this.gameMode === "rush" && this.timeLeft <= 0;
+  }
+
+  private handleUiAction(action: UiAction, level = this.level, game = this.gameMode) {
     switch (action) {
       case "sound": return void this.toggleAudio();
       case "home": return this.leaveRound(() => this.showMenu());
       case "map": return this.leaveRound(() => this.showMap());
-      case "goal": return this.leaveRound(() => this.showGoal(level));
-      case "play": return this.playLevel(level);
-      case "continue": return this.playLevel(this.adventure.round?.level ?? level, this.adventure.round);
+      case "open": return this.openMode(game);
+      case "goal": return this.leaveRound(() => this.showGoal(level, game));
+      case "play": return this.playLevel(level, undefined, game);
+      case "continue": return this.playLevel(this.savedRound(game)?.level ?? level, this.savedRound(game), game);
       case "pause": return this.pauseGame();
       case "resume": return this.resumeGame();
       case "hint": return this.showHint();
@@ -190,8 +227,51 @@ export class Match3Scene extends Phaser.Scene {
     this.updateUi();
   }
 
-  private get rules() {
-    return LEVELS[this.level - 1];
+  private get rules(): Level {
+    switch (this.gameMode) {
+      case "adventure": return LEVELS[this.level - 1];
+      case "daily": return dailyLevel(this.day);
+      default: return FREE_PLAY;
+    }
+  }
+
+  /** Adventure levels and daily puzzles have goals and limited moves; the other modes have neither. */
+  private get hasGoals() {
+    return this.rules.goals.length > 0;
+  }
+
+  private spendMove() {
+    if (this.hasGoals) this.movesLeft -= 1;
+  }
+
+  /** The unfinished round of a mode, unless it is a daily puzzle from another day. */
+  private savedRound(game: GameMode): RoundSave | undefined {
+    const round = game === "adventure" ? this.adventure.round : this.records[game].round;
+    return game === "daily" && round?.day !== dayNumber() ? undefined : round;
+  }
+
+  /** Remembers or, without an argument, forgets the round of the current mode. */
+  private storeRound(round?: RoundSave) {
+    if (this.gameMode === "adventure") {
+      this.adventure.round = round;
+      saveAdventure(this.adventure);
+      return;
+    }
+    this.records[this.gameMode].round = round;
+    saveModes(this.records);
+  }
+
+  /** From the home screen: pick up where the player stopped, or introduce the mode first. */
+  private openMode(game: GameMode) {
+    if (this.state !== "menu") {
+      return;
+    }
+    const round = this.savedRound(game);
+    if (round || game === "relax") {
+      this.playLevel(this.level, round, game);
+      return;
+    }
+    this.showGoal(this.level, game);
   }
 
   private setUpLevel(level: number, saved?: RoundSave) {
@@ -200,21 +280,29 @@ export class Match3Scene extends Phaser.Scene {
     this.movesLeft = saved?.movesLeft ?? this.rules.moves;
     this.goalsLeft = saved?.goalsLeft ?? this.rules.goals.map((goal) => goal.count);
     this.shufflesLeft = saved?.shufflesLeft ?? SHUFFLES_PER_LEVEL;
-    this.tier = skinTierForLevel(level);
+    this.timeLeft = this.gameMode === "rush" ? saved?.timeLeft ?? RUSH_SECONDS : 0;
+    this.day = saved?.day ?? this.day;
+    this.dice = this.gameMode === "daily" ? new SeededRandom(saved?.dice ?? dailySeed(this.day)) : undefined;
+    this.tier = skinTierForLevel(this.gameMode === "adventure" ? level : this.adventure.unlocked);
     createGemTextures(this, this.tier);
     this.ice = saved?.ice ?? iceForLevel(this.rules);
-    this.board = saved?.board ?? makeBoard(Math.random, this.ice);
+    this.board = saved?.board ?? makeBoard(this.random, this.ice);
     this.specials = saved?.specials ?? createEmptySpecialBoard();
-    this.refillQueue = new GemRefillQueue(Math.random, 6, saved?.nextGems);
+    this.refillQueue = new GemRefillQueue(this.random, 6, saved?.nextGems);
     this.pendingSwap = [];
     this.pauseWhenSettled = false;
     this.renderBoard();
   }
 
-  private playLevel(level: number, saved?: RoundSave) {
+  private get random() {
+    return this.dice?.next ?? Math.random;
+  }
+
+  private playLevel(level: number, saved?: RoundSave, game: GameMode = this.gameMode) {
     if (level < 1 || level > this.adventure.unlocked || this.state === "busy") {
       return;
     }
+    this.gameMode = game;
     void this.audio.unlock();
     this.setUpLevel(level, saved);
     this.state = "playing";
@@ -228,7 +316,7 @@ export class Match3Scene extends Phaser.Scene {
 
   /** Call only while the board is settled, so a restored round is always playable. */
   private saveProgress() {
-    this.adventure.round = {
+    this.storeRound({
       level: this.level,
       movesLeft: this.movesLeft,
       goalsLeft: this.goalsLeft,
@@ -237,9 +325,10 @@ export class Match3Scene extends Phaser.Scene {
       board: this.board,
       specials: this.specials,
       ice: this.ice,
-      nextGems: this.refillQueue.preview()
-    };
-    saveAdventure(this.adventure);
+      nextGems: this.refillQueue.preview(),
+      ...(this.gameMode === "rush" && { timeLeft: this.timeLeft }),
+      ...(this.dice && { day: this.day, dice: this.dice.state })
+    });
   }
 
   private createGemAtlasFrames() {
@@ -760,12 +849,12 @@ export class Match3Scene extends Phaser.Scene {
       this.swapGemContainers(a, b);
       const swap = specialSwap(this.board, this.specials, a, b);
       if (swap) {
-        this.movesLeft -= 1;
+        this.spendMove();
         this.resolveSpecialSwap(swap, a, b);
         return;
       }
       if (anyMatch(this.board)) {
-        this.movesLeft -= 1;
+        this.spendMove();
         this.resolveBoard(1);
         return;
       }
@@ -841,9 +930,9 @@ export class Match3Scene extends Phaser.Scene {
     const target = aIsUltimate ? b : a;
     const targetValue = aIsUltimate && bIsUltimate ? ULTIMATE_GEM : this.board[target.row][target.col];
     const removeSet = swap.remove;
-    this.specials = swap.specials;
     const struck = new Set(removeSet);
     this.scoreClear(removeSet, new Set(), 1, { swapNotice: SWAP_NOTICES[swap.kind] });
+    this.specials = swap.specials;
     const fxPlan = removalFxPlan(removeSet.size, 2);
     this.audio.playBlast();
     if (aIsUltimate || bIsUltimate) {
@@ -859,7 +948,10 @@ export class Match3Scene extends Phaser.Scene {
     });
   }
 
-  /** Breaks ice, then scores one clear and counts down the goals. Leaves only the gems to take away in `remove`. */
+  /**
+   * Breaks ice, then scores one clear, counts down the goals and adds time for every special set off.
+   * Call while `specials` still holds the gems that caused the clear. Leaves only the gems to take away in `remove`.
+   */
   private scoreClear(
     remove: Set<number>, created: Set<number>, combo: number, notices: Pick<UiState, "specialNotice" | "swapNotice">
   ) {
@@ -875,7 +967,23 @@ export class Match3Scene extends Phaser.Scene {
       this.audio.playIce();
       cracked.forEach((key) => this.shatterIce(key));
     }
-    this.updateUi({ combo, gained, ...notices });
+    const timeBonus = this.addTime([...remove, ...created]);
+    this.updateUi({ combo, gained, ...notices, ...(timeBonus > 0 && { timeBonus }) });
+  }
+
+  private addTime(clearedKeys: number[]) {
+    if (this.gameMode !== "rush") {
+      return 0;
+    }
+    const setOff = clearedKeys.filter((key) => {
+      const { row, col } = cellFromKey(key);
+      return this.specials[row][col] !== SPECIAL_NONE;
+    }).length;
+    const before = this.timeLeft;
+    this.timeLeft = Math.min(RUSH_SECONDS, before + setOff * RUSH_BONUS_SECONDS);
+    const gained = Math.round(this.timeLeft - before);
+    if (gained > 0) this.audio.playTimeBonus();
+    return gained;
   }
 
   private shatterIce(key: number) {
@@ -942,16 +1050,16 @@ export class Match3Scene extends Phaser.Scene {
     const runs = findRuns(this.board);
     if (runs.length === 0) {
       this.pendingSwap = [];
-      if (goalsMet(this.goalsLeft)) {
+      if (this.hasGoals && goalsMet(this.goalsLeft)) {
         this.completeLevel();
         return;
       }
-      if (this.movesLeft <= 0) {
+      if (this.hasGoals && this.movesLeft <= 0) {
         this.gameOver();
         return;
       }
       if (!this.findPlayableHint()) {
-        shuffleBoard(this.board, this.specials, Math.random, this.ice);
+        shuffleBoard(this.board, this.specials, this.random, this.ice);
         this.audio.playShuffle();
         this.renderBoard({ dropIn: true });
       }
@@ -1137,7 +1245,7 @@ export class Match3Scene extends Phaser.Scene {
       return;
     }
     this.state = "busy";
-    this.movesLeft -= 1;
+    this.spendMove();
     this.clearHint();
     const removeSet = expandRemoval(new Set([cellKey(cell)]), new Set(), this.specials);
     this.audio.playBlast();
@@ -1194,8 +1302,8 @@ export class Match3Scene extends Phaser.Scene {
     if (this.state !== "playing" || this.shufflesLeft <= 0) {
       return;
     }
-    this.shufflesLeft -= 1;
-    shuffleBoard(this.board, this.specials, Math.random, this.ice);
+    if (this.gameMode !== "relax") this.shufflesLeft -= 1;
+    shuffleBoard(this.board, this.specials, this.random, this.ice);
     this.audio.playShuffle();
     this.renderBoard({ dropIn: true });
     this.saveProgress();
@@ -1203,6 +1311,10 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   private returnToPlay() {
+    if (this.isTimeUp()) {
+      this.finishRush();
+      return;
+    }
     this.state = "playing";
     if (this.pauseWhenSettled) {
       this.pauseGame(true);
@@ -1235,7 +1347,8 @@ export class Match3Scene extends Phaser.Scene {
     this.dispatchOverlay({
       mode: "pause",
       title: "休息一下",
-      text: `還有 ${this.movesLeft} 步，準備好再繼續。`,
+      text: this.gameMode === "relax" ? "慢慢來，休息好再繼續。"
+        : `還有 ${this.gameMode === "rush" ? `${Math.ceil(this.timeLeft)} 秒` : `${this.movesLeft} 步`}，準備好再繼續。`,
       button: "繼續玩",
       action: "resume"
     });
@@ -1260,6 +1373,10 @@ export class Match3Scene extends Phaser.Scene {
     this.audio.playLevelClear();
     const bonus = this.movesLeft * MOVE_BONUS;
     this.score += bonus;
+    if (this.gameMode === "daily") {
+      this.completeDaily(bonus);
+      return;
+    }
     const { level, adventure, score } = this;
     const stars = starsForScore(this.rules, score);
     const previous = adventure.scores[level - 1];
@@ -1272,9 +1389,7 @@ export class Match3Scene extends Phaser.Scene {
     this.dispatchOverlay({
       mode: "level",
       title: "過關！",
-      text: stars < 3
-        ? `再多 ${formatNumber(this.rules.stars[stars] - score)} 分就有第${stars === 1 ? "二" : "三"}顆星`
-        : isLast ? "全部過關了，太厲害了！" : "三顆星，太厲害了！",
+      text: stars === 3 && isLast ? "全部過關了，太厲害了！" : this.starAdvice(stars),
       button: isLast ? "回地圖" : "下一關",
       action: isLast ? "map" : "goal",
       actionLevel: isLast ? level : level + 1,
@@ -1282,8 +1397,67 @@ export class Match3Scene extends Phaser.Scene {
         score,
         stars,
         newBest: previous > 0 && score > previous,
-        note: bonus > 0 ? `剩 ${this.movesLeft} 步，多送你 ${formatNumber(bonus)} 分` : "最後一步過關！"
+        note: this.moveBonusNote(bonus)
       }
+    });
+    this.updateUi();
+  }
+
+  private starAdvice(stars: number) {
+    return stars === 3 ? "三顆星，太厲害了！"
+      : `再多 ${formatNumber(this.rules.stars[stars] - this.score)} 分就有第${stars === 1 ? "二" : "三"}顆星`;
+  }
+
+  private moveBonusNote(bonus: number) {
+    return bonus > 0 ? `剩 ${this.movesLeft} 步，多送你 ${formatNumber(bonus)} 分` : "最後一步過關！";
+  }
+
+  private completeDaily(bonus: number) {
+    const { score, day } = this;
+    const previous = this.records.daily;
+    const isFirstClear = previous.day !== day;
+    const stars = starsForScore(this.rules, score);
+    this.records.daily = recordDaily(previous, day, stars, score);
+    saveModes(this.records);
+    const { streak } = this.records.daily;
+    this.dispatchOverlay({
+      mode: "level",
+      title: "過關！",
+      text: isFirstClear && streak > 1 ? `連續 ${streak} 天完成，明天再來！`
+        : stars < 3 ? this.starAdvice(stars) : "三顆星，明天再來！",
+      button: "回首頁",
+      action: "home",
+      result: {
+        score,
+        stars,
+        newBest: !isFirstClear && score > previous.score,
+        note: this.moveBonusNote(bonus)
+      }
+    });
+    this.updateUi();
+  }
+
+  private finishRush() {
+    this.state = "over";
+    this.dragStart = undefined;
+    this.selected = undefined;
+    this.clearSelection();
+    this.clearHint();
+    this.audio.stopMusic();
+    this.audio.playLevelClear();
+    const { score } = this;
+    const previous = this.records.rush.best;
+    this.records.rush = { best: Math.max(previous, score) };
+    saveModes(this.records);
+    const newBest = previous > 0 && score > previous;
+    this.dispatchOverlay({
+      mode: "level",
+      title: "時間到！",
+      text: newBest ? `多了 ${formatNumber(score - previous)} 分，太厲害了！`
+        : previous > score ? `最高 ${formatNumber(previous)} 分，再衝一次！` : "再玩一次，衝高分！",
+      button: "再玩一次",
+      action: "play",
+      result: { score, newBest, note: "" }
     });
     this.updateUi();
   }
@@ -1292,8 +1466,7 @@ export class Match3Scene extends Phaser.Scene {
     this.state = "over";
     this.audio.stopMusic();
     this.audio.playGameOver();
-    this.adventure.round = undefined;
-    saveAdventure(this.adventure);
+    this.storeRound();
     const { goals } = this.rules;
     const missing = goals
       .map((goal, index) => ({ goal, left: this.goalsLeft[index] }))
@@ -1325,6 +1498,8 @@ export class Match3Scene extends Phaser.Scene {
     const { round, unlocked, stars } = this.adventure;
     const isNew = unlocked === 1 && stars[0] === 0;
     this.dispatchOverlay({
+      game: "adventure",
+      notes: this.modeNotes(),
       mode: "menu",
       title: "寶石方塊",
       text: "",
@@ -1334,9 +1509,22 @@ export class Match3Scene extends Phaser.Scene {
     });
   }
 
+  private modeNotes(): Record<ExtraMode, string> {
+    const { rush, daily } = this.records;
+    const [rushRound, dailyRound, relaxRound] = (["rush", "daily", "relax"] as const).map((game) => this.savedRound(game));
+    return {
+      rush: rushRound ? `還剩 ${Math.ceil(rushRound.timeLeft!)} 秒`
+        : rush.best > 0 ? `最高 ${formatNumber(rush.best)}` : `${RUSH_SECONDS} 秒，搶高分`,
+      daily: dailyRound ? `還剩 ${dailyRound.movesLeft} 步`
+        : daily.day === dayNumber() ? `拿到 ${daily.stars} 顆星` : "今天還沒過關",
+      relax: relaxRound && relaxRound.score > 0 ? `${formatNumber(relaxRound.score)} 分` : "不計時，慢慢來"
+    };
+  }
+
   private showMap() {
     const { round, unlocked } = this.adventure;
     this.dispatchOverlay({
+      game: "adventure",
       mode: "map",
       title: "城堡花園",
       text: "",
@@ -1346,16 +1534,30 @@ export class Match3Scene extends Phaser.Scene {
     });
   }
 
-  private showGoal(level: number) {
+  private showGoal(level: number, game: GameMode) {
     if (level < 1 || level > this.adventure.unlocked) {
       return;
     }
     this.audio.playSelect();
-    const { moves, goals } = LEVELS[level - 1];
+    if (game === "rush") {
+      this.dispatchOverlay({
+        game, mode: "goal", title: "限時衝分", text: `${RUSH_SECONDS} 秒內，分數衝到最高`,
+        button: "出發", action: "play", best: this.records.rush.best
+      });
+      return;
+    }
+    const isDaily = game === "daily";
+    if (isDaily) this.day = dayNumber();
+    const { moves, goals } = isDaily ? dailyLevel(this.day) : LEVELS[level - 1];
+    const streak = isDaily ? currentStreak(this.records.daily) : 0;
     this.dispatchOverlay({
+      game,
       mode: "goal",
-      title: `第 ${level} 關`,
-      text: `用 ${moves} 步完成${goals.length === 1 ? "這件事" : `這${goals.length === 2 ? "兩" : "三"}件事`}`,
+      title: isDaily ? "每日一題" : `第 ${level} 關`,
+      tip: goals.some((goal) => goal.kind === "ice") ? "在冰塊旁邊消除寶石，冰就會碎"
+        : streak > 1 ? `你已連續 ${streak} 天完成！` : undefined,
+      text: isDaily ? `${dayLabel(this.day)}，用 ${moves} 步完成`
+        : `用 ${moves} 步完成${goals.length === 1 ? "這件事" : `這${goals.length === 2 ? "兩" : "三"}件事`}`,
       button: "出發",
       action: "play",
       actionLevel: level,
@@ -1506,9 +1708,13 @@ export class Match3Scene extends Phaser.Scene {
     this.expandRing(p.x, p.y, 10, 45, color, 0.9, 82, 360, "Cubic.easeOut");
   }
 
-  private updateUi(extra: Pick<UiState, "combo" | "gained" | "specialNotice" | "swapNotice"> = {}) {
+  private updateUi(extra: Pick<UiState, "combo" | "gained" | "specialNotice" | "swapNotice" | "timeBonus"> = {}) {
     const detail: UiState = {
+      game: this.gameMode,
+      timeLeft: Math.ceil(this.timeLeft),
+      best: this.records.rush.best,
       level: this.level,
+      moves: this.rules.moves,
       movesLeft: this.movesLeft,
       goals: this.goalProgress(),
       score: this.score,
@@ -1522,10 +1728,11 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   private dispatchOverlay(
-    { actionLevel = this.level, ...overlay }: Omit<OverlayState, "level" | "unlocked" | "stars"> & { actionLevel?: number }
+    { actionLevel = this.level, ...overlay }: Omit<OverlayState, "game" | "level" | "unlocked" | "stars">
+      & { game?: GameMode; actionLevel?: number }
   ) {
     const { unlocked, stars } = this.adventure;
-    const detail: OverlayState = { ...overlay, level: actionLevel, unlocked, stars };
+    const detail: OverlayState = { game: this.gameMode, ...overlay, level: actionLevel, unlocked, stars };
     window.dispatchEvent(new CustomEvent("gem-overlay", { detail }));
   }
 

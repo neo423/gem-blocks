@@ -30,13 +30,16 @@ const PURPLE = 4;
 const WHITE = 5;
 const GEM_NAMES = ["紅寶石", "黃寶石", "綠寶石", "藍寶石", "紫寶石", "白鑽"];
 
-const collect = (gem: GemValue, count: number): LevelGoal => ({ kind: "gem", gem, count });
-const reach = (count: number): LevelGoal => ({ kind: "score", count });
+export const collect = (gem: GemValue, count: number): LevelGoal => ({ kind: "gem", gem, count });
+export const reach = (count: number): LevelGoal => ({ kind: "score", count });
 
-function level(moves: number, stars: Level["stars"], goals: LevelGoal[], ice: string[] = []): Level {
+export function level(moves: number, stars: Level["stars"], goals: LevelGoal[], ice: string[] = []): Level {
   const frozen = ice.join("").split("#").length - 1;
   return { moves, stars, ice, goals: frozen > 0 ? [...goals, { kind: "ice", count: frozen }] : goals };
 }
+
+/** Rules for the modes without moves or goals. */
+export const FREE_PLAY: Level = { moves: 0, goals: [], stars: [0, 0, 0], ice: [] };
 
 // Moves and star scores come from simulated play; re-check them whenever a rule or a goal changes.
 export const LEVELS: Level[] = [

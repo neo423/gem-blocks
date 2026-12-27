@@ -2,15 +2,19 @@ import Phaser from "phaser";
 import "./style.css";
 import { MATCH3_GAME_CONFIG } from "./game/match3/Match3Scene";
 import { formatNumber } from "./game/match3/format";
+import { RUSH_BONUS_SECONDS, RUSH_SECONDS } from "./game/match3/balance";
 import { goalAmount, goalName, goalsMet, goalTask, LEVELS } from "./game/match3/levels";
-import type { GoalProgress, OverlayState, UiAction, UiState } from "./game/match3/types";
+import type { ExtraMode, GameMode, GoalProgress, OverlayState, UiAction, UiState } from "./game/match3/types";
 import { element, goalIcon, starIcon } from "./goalView";
 import { createMap } from "./map";
 import { setUpInstall } from "./pwa";
 
 const ui = {
-  level: document.querySelector<HTMLSpanElement>("#ui-level")!,
+  app: document.querySelector<HTMLElement>("#app")!,
+  heading: document.querySelector<HTMLElement>("#ui-heading")!,
+  score: document.querySelector<HTMLElement>("#ui-score")!,
   moves: document.querySelector<HTMLSpanElement>("#ui-moves")!,
+  movesLabel: document.querySelector<HTMLElement>("#moves-label")!,
   movesWell: document.querySelector<HTMLElement>("#moves-well")!,
   goals: document.querySelector<HTMLUListElement>("#ui-goals")!,
   progress: document.querySelector<HTMLDivElement>("#ui-progress")!,
@@ -19,6 +23,7 @@ const ui = {
   homeStars: document.querySelector<HTMLElement>("#home-stars")!,
   starTotal: document.querySelector<HTMLElement>("#ui-star-total")!,
   buddy: document.querySelector<HTMLElement>("#buddy")!,
+  buddyFace: document.querySelector<HTMLImageElement>("#buddy-face")!,
   buddyText: document.querySelector<HTMLElement>("#buddy-text")!,
   combo: document.querySelector<HTMLDivElement>("#combo-toast")!,
   hint: document.querySelector<HTMLButtonElement>("#hint-btn")!,
@@ -35,10 +40,12 @@ const ui = {
   overlayGoals: document.querySelector<HTMLUListElement>("#overlay-goals")!,
   overlayTip: document.querySelector<HTMLElement>("#overlay-tip")!,
   result: document.querySelector<HTMLElement>("#overlay-result")!,
+  resultLabel: document.querySelector<HTMLElement>("#result-label")!,
   resultScore: document.querySelector<HTMLElement>("#result-score")!,
   resultNote: document.querySelector<HTMLElement>("#result-note")!,
   newRecord: document.querySelector<HTMLElement>("#new-record")!,
   overlayButton: document.querySelector<HTMLButtonElement>("#overlay-button")!,
+  modeTiles: [...document.querySelectorAll<HTMLButtonElement>(".mode-tile")],
   homeButton: document.querySelector<HTMLButtonElement>("#home-button")!,
   replayButton: document.querySelector<HTMLButtonElement>("#replay-button")!,
   mapButton: document.querySelector<HTMLButtonElement>("#map-button")!,
@@ -51,7 +58,8 @@ const ui = {
 };
 
 let overlay: OverlayState | undefined;
-let shownGoalsLevel = 0;
+let shownGoals = "";
+let shownMilestone = 0;
 let scoreFrame = 0;
 let toastTimer = 0;
 let toastPriority = 0;
@@ -66,21 +74,29 @@ const TIPS = [
   "卡住了？按提示或洗牌"
 ];
 const ICE_TIP = "在冰塊旁邊消除，冰就會碎";
+const RUSH_TIP = `引爆特殊寶石，加 ${RUSH_BONUS_SECONDS} 秒！`;
+const FREE_TIPS = TIPS.filter((tip) => !tip.includes("一步"));
 const MOVES_PER_TIP = 3;
+const SECONDS_PER_TIP = 12;
+const POINTS_PER_TIP = 1200;
 const LOW_MOVES = 5;
+const LOW_SECONDS = 10;
+/** The relaxed game has no goal, so its bar fills up toward the next round number instead. */
+const MILESTONE = 5000;
 const MAX_STARS = LEVELS.length * 3;
-const FACES: Partial<Record<OverlayState["mode"], string>> = {
-  goal: "/assets/faces/dog.webp",
-  pause: "/assets/faces/dog.webp",
-  level: "/assets/faces/ruby-king.webp",
-  gameover: "/assets/faces/penguin.webp"
+const DOG = "/assets/faces/dog.webp";
+const PENGUIN = "/assets/faces/penguin.webp";
+const RUBY_KING = "/assets/faces/ruby-king.webp";
+/** Each mode has its own host. */
+const HOSTS: Record<GameMode, string> = {
+  adventure: DOG, rush: "/assets/faces/dragon.webp", daily: "/assets/faces/wizard.webp", relax: PENGUIN
 };
 // Shown the moment a round ends, so fetch them while the player is still on the menu.
-Object.values(FACES).forEach((src) => { new Image().src = src; });
+[...Object.values(HOSTS), RUBY_KING].forEach((src) => { new Image().src = src; });
 
 new Phaser.Game(MATCH3_GAME_CONFIG);
 setUpInstall();
-const drawMap = createMap(ui.mapScroll, (level) => dispatchAction("goal", level));
+const drawMap = createMap(ui.mapScroll, (level) => dispatchAction("goal", level, "adventure"));
 
 window.addEventListener("gem-ui", (event) => {
   updateUi((event as CustomEvent<UiState>).detail);
@@ -114,7 +130,8 @@ ui.shuffle.addEventListener("click", () => dispatchAction("shuffle"));
 ui.pause.addEventListener("click", () => dispatchAction("pause"));
 ui.soundToggles.forEach((button) => button.addEventListener("click", () => dispatchAction("sound")));
 ui.homeButton.addEventListener("click", () => dispatchAction("home"));
-ui.mapButton.addEventListener("click", () => dispatchAction("map"));
+ui.mapButton.addEventListener("click", () => dispatchAction(wayBack()));
+ui.modeTiles.forEach((tile) => tile.addEventListener("click", () => dispatchAction("open", undefined, tile.dataset.game as ExtraMode)));
 ui.replayButton.addEventListener("click", () => dispatchAction("play"));
 ui.rulesButton.addEventListener("click", () => {
   ui.rulesPanel.classList.remove("hidden");
@@ -125,23 +142,40 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !ui.rulesPanel.classList.contains("hidden")) closeRules();
 });
 [ui.overlayButton, ui.mapPlay].forEach((button) => button.addEventListener("click", () => {
-  if (overlay) dispatchAction(overlay.action, overlay.level);
+  if (overlay) dispatchAction(overlay.action, overlay.level, overlay.game);
 }));
 
-function dispatchAction(action: UiAction, level?: number) {
-  window.dispatchEvent(new CustomEvent("gem-action", { detail: { action, level } }));
+function dispatchAction(action: UiAction, level?: number, game?: GameMode) {
+  window.dispatchEvent(new CustomEvent("gem-action", { detail: { action, level, game } }));
+}
+
+/** Adventure levels are left for the map; the other modes start from the home screen. */
+function wayBack(): UiAction {
+  return overlay?.game === "adventure" ? "map" : "home";
 }
 
 function updateUi(state: UiState) {
   const isReady = state.state === "playing";
-  ui.level.textContent = String(state.level);
-  ui.moves.textContent = String(state.movesLeft);
-  ui.movesWell.classList.toggle("is-low", state.movesLeft <= LOW_MOVES);
-  updateGoals(state.level, state.goals);
-  updateStars(state.score, state.starScores);
+  const isRush = state.game === "rush";
+  const hasGoals = state.goals.length > 0;
+  if (ui.app.dataset.game !== state.game) {
+    ui.app.dataset.game = state.game;
+    ui.buddyFace.src = HOSTS[state.game];
+    buddyNoticeUntil = 0;
+  }
+  ui.heading.textContent = state.game === "adventure" ? `第 ${state.level} 關目標` : state.game === "daily" ? "每日一題"
+    : isRush && state.best > 0 ? `分數，最高 ${formatNumber(state.best)}` : "分數";
+  ui.movesLabel.textContent = isRush ? "剩餘秒數" : "剩餘步數";
+  ui.moves.textContent = String(isRush ? state.timeLeft : state.movesLeft);
+  ui.movesWell.classList.toggle("is-low", isRush ? state.timeLeft <= LOW_SECONDS : hasGoals && state.movesLeft <= LOW_MOVES);
+  ui.score.textContent = formatNumber(state.score);
+  updateGoals(state.goals);
+  if (hasGoals) updateStars(state.score, state.starScores);
+  else if (isRush) setProgress(state.timeLeft / RUSH_SECONDS, "剩餘時間", `${state.timeLeft} 秒`);
+  else setProgress((state.score % MILESTONE) / MILESTONE, "分數", `${formatNumber(state.score)} 分`);
   ui.shuffleCount.textContent = String(state.shufflesLeft);
   ui.shuffleCount.classList.toggle("is-empty", state.shufflesLeft <= 0);
-  ui.shuffle.setAttribute("aria-label", `洗牌，剩 ${state.shufflesLeft} 次`);
+  ui.shuffle.setAttribute("aria-label", state.game === "relax" ? "洗牌" : `洗牌，剩 ${state.shufflesLeft} 次`);
   ui.shuffle.disabled = state.shufflesLeft <= 0 || !isReady;
   ui.hint.disabled = !isReady;
   ui.pause.disabled = !isReady;
@@ -151,19 +185,26 @@ function updateUi(state: UiState) {
     button.setAttribute("aria-pressed", String(state.audioEnabled));
   });
 
+  if (state.timeBonus) {
+    ui.movesWell.classList.remove("is-bumped");
+    void ui.movesWell.offsetWidth;
+    ui.movesWell.classList.add("is-bumped");
+  }
   if (state.swapNotice) {
     showToast(state.swapNotice, "special", 1300);
   } else if (state.gained) {
     const chained = state.combo && state.combo > 1;
-    showToast(chained ? `連鎖 ×${state.combo} +${state.gained}` : `+${state.gained}`,
-      chained ? "combo" : "score", chained ? 1000 : 700);
+    const points = chained ? `連鎖 ×${state.combo} +${state.gained}` : `+${state.gained}`;
+    showToast(state.timeBonus ? `時間 +${state.timeBonus} 秒` : points,
+      chained || state.timeBonus ? "combo" : "score", chained || state.timeBonus ? 1000 : 700);
   }
   updateBuddy(state);
 }
 
-function updateGoals(level: number, goals: GoalProgress[]) {
-  if (level !== shownGoalsLevel) {
-    shownGoalsLevel = level;
+function updateGoals(goals: GoalProgress[]) {
+  const names = goals.map(({ goal }) => goalName(goal)).join();
+  if (names !== shownGoals) {
+    shownGoals = names;
     ui.goals.classList.toggle("is-crowded", goals.length > 2);
     ui.goals.replaceChildren(...goals.map(({ goal }) => {
       const item = element("li", "hud-target");
@@ -185,13 +226,18 @@ function updateGoals(level: number, goals: GoalProgress[]) {
   });
 }
 
+function setProgress(fraction: number, label: string, valueText: string) {
+  const percent = Math.min(100, fraction * 100);
+  ui.progress.style.width = `${percent}%`;
+  ui.progressTrack.setAttribute("aria-label", label);
+  ui.progressTrack.setAttribute("aria-valuenow", String(Math.round(percent)));
+  ui.progressTrack.setAttribute("aria-valuetext", valueText);
+}
+
 /** The bar runs a little past the third star so the star itself stays inside the track. */
 function updateStars(score: number, starScores: number[]) {
   const full = starScores[2] / 0.94;
-  const percent = Math.min(100, (score / full) * 100);
-  ui.progress.style.width = `${percent}%`;
-  ui.progressTrack.setAttribute("aria-valuenow", String(Math.round(percent)));
-  ui.progressTrack.setAttribute("aria-valuetext", `${formatNumber(score)} 分`);
+  setProgress(score / full, "星星進度", `${formatNumber(score)} 分`);
   if (ui.progressStars.childElementCount === 0) {
     ui.progressStars.append(...starScores.map(() => starIcon(false)));
   }
@@ -210,7 +256,27 @@ function updateBuddy(state: UiState) {
     setBuddyText(state.specialNotice, true);
     return;
   }
+  if (state.game === "relax") {
+    const milestone = Math.floor(state.score / MILESTONE);
+    if (milestone > shownMilestone && state.gained) {
+      buddyNoticeUntil = now + 4000;
+      setBuddyText(`${formatNumber(milestone * MILESTONE)} 分，太厲害了！`, true);
+    }
+    shownMilestone = milestone;
+  }
   if (now < buddyNoticeUntil) {
+    return;
+  }
+  if (state.game === "relax") {
+    setBuddyText(FREE_TIPS[Math.floor(state.score / POINTS_PER_TIP) % FREE_TIPS.length], false);
+    return;
+  }
+  if (state.game === "rush") {
+    const toBest = state.best - state.score;
+    if (state.timeLeft <= LOW_SECONDS) setBuddyText("時間快到了！", true);
+    else if (state.best > 0 && toBest < 0) setBuddyText("新紀錄！繼續衝！", true);
+    else if (state.best > 0 && toBest <= 400) setBuddyText(`再 ${formatNumber(toBest + 1)} 分就有新紀錄！`, true);
+    else setBuddyText(Math.floor(state.timeLeft / SECONDS_PER_TIP) % 2 ? RUSH_TIP : FREE_TIPS[0], false);
     return;
   }
   const missing = state.goals.filter(({ left }) => left > 0);
@@ -220,11 +286,11 @@ function updateBuddy(state: UiState) {
   } else if (missing.length === 1 && last.left <= (last.goal.kind === "score" ? 300 : 5)) {
     setBuddyText(`只差 ${goalAmount(last.goal, last.left)}！`, true);
   } else if (state.movesLeft <= LOW_MOVES) {
-    setBuddyText(`剩 ${state.movesLeft} 步，加油！`, true);
+    setBuddyText(state.movesLeft > 0 ? `剩 ${state.movesLeft} 步，加油！` : "步數用完了", true);
   } else {
     const hasIce = missing.some(({ goal }) => goal.kind === "ice");
     const tips = hasIce ? [ICE_TIP, ...TIPS] : TIPS;
-    const used = Math.floor((LEVELS[state.level - 1].moves - state.movesLeft) / MOVES_PER_TIP);
+    const used = Math.floor((state.moves - state.movesLeft) / MOVES_PER_TIP);
     setBuddyText(tips[(used + (hasIce ? 0 : state.level - 1)) % tips.length], false);
   }
 }
@@ -264,7 +330,7 @@ function showOverlay(state: OverlayState) {
   clearToast();
   buddyNoticeUntil = 0;
   overlay = state;
-  const { mode, goals, result } = state;
+  const { mode, game, goals, result } = state;
   const starTotal = state.stars.reduce((sum, stars) => sum + stars, 0);
   ui.rulesPanel.classList.add("hidden");
   ui.overlay.dataset.mode = mode;
@@ -274,21 +340,33 @@ function showOverlay(state: OverlayState) {
   ui.starTotal.textContent = String(starTotal);
   ui.overlayTitle.textContent = state.title;
   ui.overlayText.textContent = state.text;
-  const face = FACES[mode];
-  if (face) ui.overlayFace.src = face;
+  ui.overlayFace.src = mode === "gameover" ? PENGUIN : mode === "level" && game !== "rush" ? RUBY_KING : HOSTS[game];
   ui.overlayButton.textContent = state.button;
   ui.overlayButton.disabled = false;
-  ui.replayButton.textContent = mode === "pause" ? "重玩這關" : "再玩一次";
+  ui.replayButton.textContent = mode !== "pause" ? "再玩一次" : game === "adventure" ? "重玩這關" : "重新開始";
+  // The relaxed game never ends, so a stray tap must not throw its score away.
+  ui.replayButton.classList.toggle("hidden", !(mode === "pause" ? game !== "relax" : mode === "level" && state.action !== "play"));
+  ui.mapButton.textContent = game === "adventure" ? "回地圖" : "回首頁";
+  ui.mapButton.classList.toggle("hidden", mode === "menu" || state.action === wayBack());
+  if (state.notes) {
+    ui.modeTiles.forEach((tile) => { tile.lastElementChild!.textContent = state.notes![tile.dataset.game as ExtraMode]; });
+  }
 
-  ui.overlayGoals.classList.toggle("hidden", !goals);
-  ui.overlayGoals.replaceChildren(...(goals ?? []).map(mode === "goal" ? goalTile : goalRow));
-  ui.overlayTip.classList.toggle("hidden", mode !== "goal" || !goals?.some(({ goal }) => goal.kind === "ice"));
+  const cards = goals ? goals.map(mode === "goal" ? goalTile : goalRow) : state.best === undefined ? [] : rushTiles(state.best);
+  ui.overlayGoals.classList.toggle("hidden", cards.length === 0);
+  ui.overlayGoals.replaceChildren(...cards);
+  ui.overlayTip.textContent = state.tip ?? "";
+  ui.overlayTip.classList.toggle("hidden", !state.tip);
 
-  ui.overlayStars.classList.toggle("hidden", !result);
+  const stars = result?.stars;
+  ui.overlayStars.classList.toggle("hidden", !stars);
   ui.result.classList.toggle("hidden", !result);
   if (result) {
-    ui.overlayStars.setAttribute("aria-label", `拿到 ${result.stars} 顆星`);
-    ui.overlayStars.replaceChildren(...[1, 2, 3].map((star) => starIcon(star <= result.stars)));
+    if (stars) {
+      ui.overlayStars.setAttribute("aria-label", `拿到 ${stars} 顆星`);
+      ui.overlayStars.replaceChildren(...[1, 2, 3].map((star) => starIcon(star <= stars)));
+    }
+    ui.resultLabel.textContent = game === "adventure" ? "這關拿到" : "這次拿到";
     ui.resultNote.textContent = result.note;
     ui.newRecord.classList.toggle("hidden", !result.newBest);
     animateScore(result.score);
@@ -305,6 +383,22 @@ function goalTile({ goal, left }: GoalProgress, _index: number, goals: GoalProgr
   const tile = element("li", "goal-tile");
   tile.append(goalIcon(goal), element("strong", "", formatNumber(left)), element("span", "", goals.length > 2 ? goalName(goal) : goalTask(goal)));
   return tile;
+}
+
+/** The timed game has no goals: show the score to beat and how to earn more time. */
+function rushTiles(best: number) {
+  const bolt = element("span", "gem gem-bolt");
+  const gem = element("i");
+  gem.dataset.gem = "0";
+  bolt.append(gem);
+  return [
+    { icon: starIcon(true), value: best > 0 ? formatNumber(best) : "0", label: "最高分" },
+    { icon: bolt, value: `+${RUSH_BONUS_SECONDS} 秒`, label: "引爆特殊寶石" }
+  ].map(({ icon, value, label }) => {
+    const tile = element("li", "goal-tile");
+    tile.append(icon, element("strong", "", value), element("span", "", label));
+    return tile;
+  });
 }
 
 function goalRow({ goal, left }: GoalProgress) {

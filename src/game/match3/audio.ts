@@ -165,6 +165,14 @@ export class GemAudio {
     this.play(sfx.iceSfx);
   }
 
+  playTick() {
+    this.play(sfx.tickSfx);
+  }
+
+  playTimeBonus() {
+    this.play(sfx.timeBonusSfx);
+  }
+
   playBlast() {
     this.play(sfx.blastSfx);
   }
