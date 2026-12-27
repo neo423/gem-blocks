@@ -12,6 +12,13 @@ describe("match-3 effect planning", () => {
     expect(combo.chimeNotes.length).toBeGreaterThan(normal.chimeNotes.length);
   });
 
+  test("shares a fixed particle budget when the whole board clears", () => {
+    const plan = removalFxPlan(80, 2);
+
+    expect(plan.shardsPerGem).toBeGreaterThanOrEqual(1);
+    expect(80 * (plan.shardsPerGem + plan.dustPerGem)).toBeLessThanOrEqual(200);
+  });
+
   test("keeps large cascades inside readable visual limits", () => {
     const plan = removalFxPlan(64, 8);
 

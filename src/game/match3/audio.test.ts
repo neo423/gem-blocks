@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { GemAudio, musicStepForBeat } from "./audio";
+import { GemAudio } from "./audio";
+import { removalFxPlan } from "./fx";
+import { MUSIC_LOOP_STEPS, musicStepAt, STEPS_PER_BAR } from "./music";
 
 const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 
@@ -44,19 +46,27 @@ function useLocalStorageMock(initial: Record<string, string> = {}) {
 }
 
 describe("gem audio sequencing", () => {
-  test("cycles background music through a stable gem-like motif", () => {
-    const first = musicStepForBeat(0);
-    const repeated = musicStepForBeat(8);
-
-    expect(repeated.frequency).toBe(first.frequency);
-    expect(first.duration).toBeGreaterThan(musicStepForBeat(1).duration);
+  test("loops the background music seamlessly", () => {
+    expect(musicStepAt(MUSIC_LOOP_STEPS)).toEqual(musicStepAt(0));
+    expect(musicStepAt(0).bass).not.toBeNull();
+    expect(musicStepAt(0).pad).toHaveLength(3);
   });
 
-  test("keeps music tones in a soft high-register range", () => {
-    const frequencies = Array.from({ length: 8 }, (_, beat) => musicStepForBeat(beat).frequency);
+  test("lets the tune rest on the second pass so the loop is not tiring", () => {
+    const half = MUSIC_LOOP_STEPS / 2;
+    const melodyNotes = (from: number) =>
+      Array.from({ length: half }, (_, index) => musicStepAt(from + index).melody).filter((note) => note !== null).length;
 
-    expect(Math.min(...frequencies)).toBeGreaterThanOrEqual(392);
-    expect(Math.max(...frequencies)).toBeLessThanOrEqual(784);
+    expect(melodyNotes(half)).toBe(half / STEPS_PER_BAR);
+    expect(melodyNotes(0)).toBeGreaterThan(melodyNotes(half) * 3);
+  });
+
+  test("raises the clear chimes as a combo grows", () => {
+    const first = [1, 2, 3, 4].map((combo) => removalFxPlan(3, combo).chimeNotes[0]);
+
+    expect(first).toEqual([...first].sort((a, b) => a - b));
+    expect(new Set(first).size).toBe(4);
+    expect(removalFxPlan(80, 30).chimeNotes).toHaveLength(6);
   });
 
   test("recovers an old muted preference once after the audio UI update", () => {
@@ -68,6 +78,22 @@ describe("gem audio sequencing", () => {
     expect(store.get("audio-test-preference-version")).toBe("2");
 
     audio.destroy();
+  });
+
+  test("does not start music that was stopped while audio was still unlocking", async () => {
+    useLocalStorageMock();
+    const audio = new GemAudio("audio-test") as any;
+    let finishUnlock = () => {};
+    audio.unlock = () => new Promise<void>((resolve) => { finishUnlock = resolve; });
+
+    audio.startMusic();
+    audio.stopMusic();
+    finishUnlock();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(audio.step).toBe(0);
+    expect(audio.musicTimer).toBeUndefined();
   });
 
   test("respects a newly confirmed muted preference", () => {

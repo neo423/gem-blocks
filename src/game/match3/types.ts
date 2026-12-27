@@ -52,5 +52,7 @@ export type OverlayState = {
   text: string;
   big?: string;
   button: string;
+  canContinue?: boolean;
+  canRestart?: boolean;
   summary?: RoundSummary;
 };

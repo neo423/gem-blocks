@@ -105,6 +105,19 @@ describe("match-3 logic", () => {
     expect(removal).toContain(cellKey({ row: 9, col: 5 }));
   });
 
+  test("an existing special still fires when a new special is created on its cell", () => {
+    const specials = createEmptySpecialBoard();
+    specials[5][2] = SPECIAL_COLUMN;
+    const cells = [0, 1, 2, 3].map((col) => ({ row: 5, col }));
+    const plan = planMatches([{ direction: "horizontal", length: 4, cells }], [{ row: 5, col: 2 }]);
+
+    const removal = expandRemoval(plan.matched, plan.creationKeys, specials);
+
+    expect(removal.size).toBe(3 + BOARD_ROWS - 1);
+    expect(removal).toContain(cellKey({ row: 0, col: 2 }));
+    expect(removal).not.toContain(cellKey({ row: 5, col: 2 }));
+  });
+
   test("ultimate swaps clear every gem matching the target color", () => {
     const board: Board = [
       [6, 1, 2, 3, 4, 5, 0, 1],

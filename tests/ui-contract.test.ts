@@ -74,8 +74,7 @@ describe("Gem Kingdom UI contract", () => {
     expect(html).not.toContain('rel="manifest"');
     expect(html).toContain('rel="apple-touch-icon" sizes="180x180" href="/assets/gem-blocks-icon-180.png"');
     expect(html).toContain('rel="icon" type="image/png" sizes="64x64" href="/assets/gem-blocks-icon-64.png"');
-    expect(manifest).toContain('"src": "/assets/gem-blocks-app-icon.png"');
-    expect(manifest).toContain('"sizes": "1254x1254"');
+    expect(manifest).toContain('"src": "./assets/gem-blocks-icon-512.png"');
   });
 
   test("keeps the gameplay stage compact on mobile", () => {

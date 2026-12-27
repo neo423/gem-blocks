@@ -43,6 +43,8 @@
 - 內建背景音樂及選取、交換、消除、洗牌與關卡音效。
 - 關卡提升後依序解鎖經典切面、稀有寶石、魔法水晶與星辰寶石。
 - 提示、每關 3 次洗牌、暫停、音樂開關與本機最佳紀錄。
+- 進度自動保存，關閉後可從同一關、同一盤面接著玩。
+- 可安裝到主畫面，載入過一次後可離線遊玩。
 
 ## 遊戲玩法
 
@@ -78,7 +80,8 @@
 - [Vite](https://vite.dev/)：本機開發與正式版建置。
 - [Vitest](https://vitest.dev/)：消除規則、特殊寶石、音效與 UI 合約測試。
 - Web Audio API：即時背景音樂與遊戲音效。
-- Local Storage：保存最佳分數、最高關卡與音樂偏好。
+- Local Storage：保存遊戲進度、最佳分數、最高關卡與音樂偏好。
+- Service Worker：建置時自動產生離線檔案清單（`scripts/offline-plugin.mjs`）。
 
 <details>
 <summary><strong>開發者資訊（本機執行、測試與建置）</strong></summary>

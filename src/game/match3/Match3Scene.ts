@@ -37,10 +37,12 @@ import {
 } from "./logic";
 import { createGemTextures, gemTextureKey } from "./gemArt";
 import { GemRefillQueue } from "./refillQueue";
+import { downscaleTile, renderScaleFor } from "./resolution";
+import { isWorthContinuing, loadRun, saveRun, type RoundSave } from "./runSave";
 import type { Board, Cell, GemValue, SkinTier, SpecialBoard, OverlayState } from "./types";
 
 type PlayState = "menu" | "playing" | "busy" | "paused" | "over";
-type UiAction = "start" | "restart" | "next" | "pause" | "resume" | "hint" | "shuffle" | "sound";
+type UiAction = "start" | "continue" | "restart" | "retry" | "next" | "pause" | "resume" | "hint" | "shuffle" | "sound";
 type RenderBoardOptions = { dropIn?: boolean };
 
 const WIDTH = 560;
@@ -55,6 +57,14 @@ const BOARD_X = (WIDTH - BOARD_PIXEL_WIDTH) / 2;
 const BOARD_Y = 41;
 const SAVE_KEY = "gem-blocks-save-v1";
 const GEM_ATLAS_KEY = "gem-atlas";
+const RENDER_SCALE = typeof window === "undefined" ? 1 : renderScaleFor(window.innerWidth, window.devicePixelRatio, WIDTH);
+// Largest on-board size of an atlas tile, in game units.
+const GEM_TILE_SIZE = 80;
+// Vector shapes are re-triangulated every frame, so anything drawn repeatedly is baked into a texture once.
+const BOARD_TEXTURE = "board-frame";
+const DISC_TEXTURE = "fx-disc";
+const RING_TEXTURE = "fx-ring";
+const CORONA_SIZE = 120;
 // Longest opaque side of each 418px atlas tile; normalize artwork, not its padding.
 const GEM_ATLAS_EXTENTS = [294, 292, 274, 306, 303, 354, 304];
 const GEM_CHARGE_COLORS = [0xff4265, 0xffd64e, 0x39ed9b, 0x4db8ff, 0xd56cff, 0xe9fbff];
@@ -69,11 +79,16 @@ const GEM_ATLAS_ORIGINS: Readonly<Record<number, { x: number; y: number }>> = {
   6: { x: 232 / 418, y: 164.5 / 418 }
 };
 
+function coronaTextureKey(horizontal: boolean, phase: number) {
+  return `fx-corona-${horizontal ? "row" : "column"}-${phase}`;
+}
+
 export class Match3Scene extends Phaser.Scene {
   private board: Board = makeBoard();
   private specials: SpecialBoard = createEmptySpecialBoard();
   private gems = new Map<number, Phaser.GameObjects.Container>();
   private state: PlayState = "menu";
+  private pauseWhenSettled = false;
   private selected?: Cell;
   private selectionRing?: Phaser.GameObjects.Arc;
   private dragStart?: { cell: Cell; x: number; y: number; consumed: boolean };
@@ -83,13 +98,13 @@ export class Match3Scene extends Phaser.Scene {
   private levelScore = 0;
   private highestCombo = 0;
   private bestAtLevelStart = 0;
+  private totalAtLevelStart = 0;
   private target = targetForLevel(1);
   private timeLeft = BASE_LEVEL_TIME_SECONDS;
   private shufflesLeft = SHUFFLES_PER_LEVEL;
   private timer?: Phaser.Time.TimerEvent;
   private tier: SkinTier = skinTierForLevel(1);
   private previewImages: string[] = [];
-  private boardFrame!: Phaser.GameObjects.Graphics;
   private boardInputZone?: Phaser.GameObjects.Zone;
   private sparkleTimer?: Phaser.Time.TimerEvent;
   private bestScore = 0;
@@ -98,6 +113,11 @@ export class Match3Scene extends Phaser.Scene {
   private refillQueue = new GemRefillQueue();
   private actionHandler = (event: Event) => {
     this.handleUiAction((event as CustomEvent<UiAction>).detail);
+  };
+  private visibilityHandler = () => {
+    if (document.hidden) {
+      this.pauseForBackground();
+    }
   };
 
   constructor() {
@@ -112,12 +132,17 @@ export class Match3Scene extends Phaser.Scene {
     this.loadBest();
     this.createGemAtlasFrames();
     this.cameras.main.setBackgroundColor("rgba(0,0,0,0)");
-    this.drawBoardFrame();
+    // The canvas is larger than the game world; zoom so all coordinates stay in game units.
+    this.cameras.main.setOrigin(0, 0).setZoom(RENDER_SCALE);
+    this.bakeTextures();
+    this.add.image(0, 0, BOARD_TEXTURE).setOrigin(0).setDisplaySize(WIDTH, HEIGHT);
     this.createBoardInputZone();
     this.resetLevel(1, false);
     window.addEventListener("gem-action", this.actionHandler);
+    document.addEventListener("visibilitychange", this.visibilityHandler);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       window.removeEventListener("gem-action", this.actionHandler);
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
       this.input.off("pointermove", this.onPointerMove, this);
       this.input.off("pointerup", this.onBoardPointerUp, this);
       this.clearTimer();
@@ -136,6 +161,21 @@ export class Match3Scene extends Phaser.Scene {
       void this.audio.unlock();
       this.totalScore = 0;
       this.resetLevel(1, true);
+      this.audio.playLevelStart();
+      return;
+    }
+    if (action === "continue") {
+      const run = loadRun();
+      void this.audio.unlock();
+      this.totalScore = run?.totalAtLevelStart ?? 0;
+      this.resetLevel(run?.level ?? 1, true, run?.round);
+      this.audio.playLevelStart();
+      return;
+    }
+    if (action === "retry") {
+      void this.audio.unlock();
+      this.totalScore = this.totalAtLevelStart;
+      this.resetLevel(this.level, true);
       this.audio.playLevelStart();
       return;
     }
@@ -170,24 +210,27 @@ export class Match3Scene extends Phaser.Scene {
     this.updateUi();
   }
 
-  private resetLevel(level: number, startPlaying: boolean) {
+  private resetLevel(level: number, startPlaying: boolean, saved?: RoundSave) {
     this.level = level;
-    this.levelScore = 0;
-    this.highestCombo = 0;
-    this.bestAtLevelStart = this.bestScore;
+    this.totalAtLevelStart = this.totalScore;
+    this.levelScore = saved?.levelScore ?? 0;
+    this.totalScore += this.levelScore;
+    this.highestCombo = saved?.highestCombo ?? 0;
+    this.bestAtLevelStart = saved?.bestAtLevelStart ?? this.bestScore;
     this.target = targetForLevel(level);
-    this.timeLeft = Math.max(75, BASE_LEVEL_TIME_SECONDS - Math.floor((level - 1) * 4));
-    this.shufflesLeft = SHUFFLES_PER_LEVEL;
+    this.timeLeft = saved?.timeLeft ?? Math.max(75, BASE_LEVEL_TIME_SECONDS - Math.floor((level - 1) * 4));
+    this.shufflesLeft = saved?.shufflesLeft ?? SHUFFLES_PER_LEVEL;
     this.tier = skinTierForLevel(level);
     createGemTextures(this, this.tier);
     // All tiers share the detailed artwork; an empty list selects its DOM preview.
     this.previewImages = [];
-    this.board = makeBoard();
-    this.specials = createEmptySpecialBoard();
-    this.refillQueue = new GemRefillQueue();
+    this.board = saved?.board ?? makeBoard();
+    this.specials = saved?.specials ?? createEmptySpecialBoard();
+    this.refillQueue = new GemRefillQueue(Math.random, 6, saved?.nextGems);
     this.selected = undefined;
     this.clearSelection();
     this.pendingSwap = [];
+    this.pauseWhenSettled = false;
     this.clearTimer();
     this.renderBoard();
     this.state = startPlaying ? "playing" : "menu";
@@ -198,9 +241,26 @@ export class Match3Scene extends Phaser.Scene {
       this.startSparkles();
       this.audio.startMusic();
       this.hideOverlay();
-      return;
+      this.saveProgress();
     }
+  }
 
+  /** Call only while the board is settled, so a restored round is always playable. */
+  private saveProgress() {
+    saveRun({
+      level: this.level,
+      totalAtLevelStart: this.totalAtLevelStart,
+      round: {
+        levelScore: this.levelScore,
+        highestCombo: this.highestCombo,
+        bestAtLevelStart: this.bestAtLevelStart,
+        timeLeft: this.timeLeft,
+        shufflesLeft: this.shufflesLeft,
+        board: this.board,
+        specials: this.specials,
+        nextGems: this.refillQueue.preview()
+      }
+    });
   }
 
   private createGemAtlasFrames() {
@@ -208,47 +268,86 @@ export class Match3Scene extends Phaser.Scene {
     if (!texture || texture.has("gem-0")) {
       return;
     }
-    const source = texture.getSourceImage() as { width: number; height: number };
-    const frameWidth = Math.floor(source.width / 3);
-    const frameHeight = Math.floor(source.height / 3);
+    const source = texture.getSourceImage() as HTMLImageElement;
+    const sourceTile = Math.floor(source.width / 3);
+    const tile = Math.min(sourceTile, Math.ceil(GEM_TILE_SIZE * RENDER_SCALE));
+    // Resample once at display size: smoother facets than GPU minification, and far less texture memory.
+    const canvas = document.createElement("canvas");
+    canvas.width = tile * 3;
+    canvas.height = tile * 3;
+    const context = canvas.getContext("2d")!;
     for (let value = 0; value <= ULTIMATE_GEM; value += 1) {
-      texture.add(
-        `gem-${value}`,
-        0,
-        (value % 3) * frameWidth,
-        Math.floor(value / 3) * frameHeight,
-        frameWidth,
-        frameHeight
-      );
+      const col = value % 3;
+      const row = Math.floor(value / 3);
+      context.drawImage(downscaleTile(source, col * sourceTile, row * sourceTile, sourceTile, tile), col * tile, row * tile);
+    }
+    this.textures.remove(GEM_ATLAS_KEY);
+    const atlas = this.textures.addCanvas(GEM_ATLAS_KEY, canvas)!;
+    for (let value = 0; value <= ULTIMATE_GEM; value += 1) {
+      atlas.add(`gem-${value}`, 0, (value % 3) * tile, Math.floor(value / 3) * tile, tile, tile);
     }
   }
 
-  private drawBoardFrame() {
-    this.boardFrame = this.add.graphics();
+  private bakeTextures() {
+    this.bakeTexture(BOARD_TEXTURE, WIDTH, HEIGHT, (graphics) => this.drawBoardFrame(graphics));
+    this.bakeTexture(DISC_TEXTURE, 64, 64, (graphics) => graphics.fillStyle(0xffffff, 1).fillCircle(32, 32, 31));
+    this.bakeTexture(RING_TEXTURE, 128, 128, (graphics) => graphics.lineStyle(8, 0xffffff, 1).strokeCircle(64, 64, 58));
+    [true, false].forEach((horizontal) => [0, 1].forEach((phase) => {
+      this.bakeTexture(coronaTextureKey(horizontal, phase), CORONA_SIZE, CORONA_SIZE, (graphics) => {
+        graphics.translateCanvas(CORONA_SIZE / 2, CORONA_SIZE / 2);
+        this.drawElectricCorona(graphics, horizontal, phase);
+      });
+    }));
+  }
+
+  private bakeTexture(key: string, width: number, height: number, draw: (graphics: Phaser.GameObjects.Graphics) => void) {
+    if (this.textures.exists(key)) {
+      return;
+    }
+    const graphics = this.make.graphics({}, false);
+    graphics.scaleCanvas(RENDER_SCALE, RENDER_SCALE);
+    draw(graphics);
+    graphics.generateTexture(key, Math.round(width * RENDER_SCALE), Math.round(height * RENDER_SCALE));
+    graphics.destroy();
+  }
+
+  private addDisc(x: number, y: number, radius: number, color: number, alpha: number) {
+    return this.add.image(x, y, DISC_TEXTURE).setDisplaySize(radius * 2, radius * 2).setTint(color).setAlpha(alpha);
+  }
+
+  /** An expanding, fading ring shared by clears, cascades and special-gem births. */
+  private expandRing(x: number, y: number, from: number, to: number, color: number, alpha: number, depth: number, duration: number, ease: string) {
+    const ring = this.add.image(x, y, RING_TEXTURE).setDisplaySize(from * 2, from * 2).setTint(color).setAlpha(alpha).setDepth(depth);
+    this.tweens.add({
+      targets: ring, displayWidth: to * 2, displayHeight: to * 2, alpha: 0, duration, ease, onComplete: () => ring.destroy()
+    });
+  }
+
+  private drawBoardFrame(graphics: Phaser.GameObjects.Graphics) {
     const x = BOARD_X - BOARD_PAD;
     const y = BOARD_Y - BOARD_PAD;
     const width = BOARD_PIXEL_WIDTH + BOARD_PAD * 2;
     const height = BOARD_PIXEL_HEIGHT + BOARD_PAD * 2;
-    this.boardFrame.fillStyle(0x06315b, 0.88);
-    this.boardFrame.fillRoundedRect(x + 8, y + 11, width, height, 18);
-    this.boardFrame.fillStyle(0x031b37, 0.99);
-    this.boardFrame.fillRoundedRect(x, y, width, height, 18);
-    this.boardFrame.lineStyle(12, 0x5fdcff, 0.18);
-    this.boardFrame.strokeRoundedRect(x - 2, y - 2, width + 4, height + 4, 20);
-    this.boardFrame.lineStyle(9, 0xc77a10, 1);
-    this.boardFrame.strokeRoundedRect(x, y, width, height, 18);
-    this.boardFrame.lineStyle(3, 0xffed86, 1);
-    this.boardFrame.strokeRoundedRect(x + 3, y + 3, width - 6, height - 6, 16);
-    this.boardFrame.lineStyle(2, 0x65e7ff, 0.52);
-    this.boardFrame.strokeRoundedRect(x + 9, y + 9, width - 18, height - 18, 12);
+    graphics.fillStyle(0x06315b, 0.88);
+    graphics.fillRoundedRect(x + 8, y + 11, width, height, 18);
+    graphics.fillStyle(0x031b37, 0.99);
+    graphics.fillRoundedRect(x, y, width, height, 18);
+    graphics.lineStyle(12, 0x5fdcff, 0.18);
+    graphics.strokeRoundedRect(x - 2, y - 2, width + 4, height + 4, 20);
+    graphics.lineStyle(9, 0xc77a10, 1);
+    graphics.strokeRoundedRect(x, y, width, height, 18);
+    graphics.lineStyle(3, 0xffed86, 1);
+    graphics.strokeRoundedRect(x + 3, y + 3, width - 6, height - 6, 16);
+    graphics.lineStyle(2, 0x65e7ff, 0.52);
+    graphics.strokeRoundedRect(x + 9, y + 9, width - 18, height - 18, 12);
 
     for (let row = 0; row < BOARD_ROWS; row += 1) {
       for (let col = 0; col < BOARD_COLS; col += 1) {
         const p = this.cellToWorld({ row, col });
-        this.boardFrame.fillStyle((row + col) % 2 === 0 ? 0x073b68 : 0x052d55, 0.98);
-        this.boardFrame.fillRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 8);
-        this.boardFrame.lineStyle(1, 0x79dfff, 0.16);
-        this.boardFrame.strokeRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 8);
+        graphics.fillStyle((row + col) % 2 === 0 ? 0x073b68 : 0x052d55, 0.98);
+        graphics.fillRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 8);
+        graphics.lineStyle(1, 0x79dfff, 0.16);
+        graphics.strokeRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 8);
       }
     }
   }
@@ -295,7 +394,7 @@ export class Match3Scene extends Phaser.Scene {
     container.setData("row", cell.row);
     container.setData("col", cell.col);
 
-    const halo = this.add.circle(0, 2, GEM_SIZE * 0.45, this.tier.rimLight, 0.07);
+    const halo = this.addDisc(0, 2, GEM_SIZE * 0.45, this.tier.rimLight, 0.07);
     const frame = `gem-${value}`;
     const useAtlas = this.textures.get(GEM_ATLAS_KEY).has(frame);
     const gem = useAtlas
@@ -377,11 +476,14 @@ export class Match3Scene extends Phaser.Scene {
     const goldGlow = this.add.circle(0, 0, 35, 0xffa624, 0.1).setBlendMode(Phaser.BlendModes.ADD);
     goldGlow.setStrokeStyle(1.5, 0xffdf5a, 0.46);
 
-    const primaryCorona = this.add.graphics();
-    const secondaryCorona = this.add.graphics();
-    this.drawElectricCorona(primaryCorona, horizontal, 0, 0xffc72f, 0.98);
-    this.drawElectricCorona(secondaryCorona, horizontal, 1, chargeColor, 0.66);
-    secondaryCorona.alpha = 0.22;
+    const createCorona = (phase: number, color: number, alpha: number) => this.add
+      .image(0, 0, coronaTextureKey(horizontal, phase))
+      .setDisplaySize(CORONA_SIZE, CORONA_SIZE)
+      .setTint(color)
+      .setAlpha(alpha)
+      .setBlendMode(Phaser.BlendModes.ADD);
+    const primaryCorona = createCorona(0, 0xffc72f, 1);
+    const secondaryCorona = createCorona(1, chargeColor, 0.15);
 
     const glints = [
       this.add.star(-18, -18, 4, 1.5, 6, 0xffffff, 0.94),
@@ -411,18 +513,17 @@ export class Match3Scene extends Phaser.Scene {
       ease: "Sine.easeInOut"
     });
     this.tweens.add({ targets: primaryCorona, alpha: 0.34, yoyo: true, repeat: -1, duration: 130 });
-    this.tweens.add({ targets: secondaryCorona, alpha: 0.9, yoyo: true, repeat: -1, duration: 190, delay: 55 });
+    this.tweens.add({ targets: secondaryCorona, alpha: 0.6, yoyo: true, repeat: -1, duration: 190, delay: 55 });
     this.tweens.add({ targets: glints, alpha: 0.18, scale: 0.62, yoyo: true, repeat: -1, duration: 240 });
   }
 
   private drawElectricCorona(
     graphics: Phaser.GameObjects.Graphics,
     horizontal: boolean,
-    phase: number,
-    color: number,
-    alpha: number
+    phase: number
   ) {
-    graphics.setBlendMode(Phaser.BlendModes.ADD);
+    const color = 0xffffff;
+    const alpha = 1;
     const angles = [-2.92, -2.31, -1.66, -1.08, -0.39, 0.19, 0.84, 1.57, 2.13, 2.69];
     for (let index = 0; index < angles.length; index += 1) {
       const angle = angles[index] + phase * 0.11;
@@ -607,8 +708,8 @@ export class Match3Scene extends Phaser.Scene {
           swapCells(this.specials, a, b);
           this.swapGemContainers(a, b);
           this.pendingSwap = [];
-          this.state = "playing";
           this.audio.playInvalid();
+          this.returnToPlay();
         });
       });
     });
@@ -666,6 +767,7 @@ export class Match3Scene extends Phaser.Scene {
     this.highestCombo = Math.max(this.highestCombo, 1);
     this.updateBest(false);
     this.updateUi({ combo: 1, gained });
+    this.audio.playBlast();
     this.animateColorLightning(source, removeSet, targetValue);
     this.time.delayedCall(110, () => {
       this.animateRemoval(removeSet, fxPlan, 2, () => this.settleAfterRemoval(removeSet, 2));
@@ -718,8 +820,7 @@ export class Match3Scene extends Phaser.Scene {
         this.completeLevel();
         return;
       }
-      this.state = "playing";
-      this.updateUi();
+      this.returnToPlay();
       return;
     }
 
@@ -740,6 +841,15 @@ export class Match3Scene extends Phaser.Scene {
           : undefined;
     this.updateUi({ combo, gained, specialNotice });
 
+    if ([...plan.matched].some((key) => {
+      const { row, col } = cellFromKey(key);
+      return this.specials[row][col] !== SPECIAL_NONE;
+    })) {
+      this.audio.playBlast();
+    }
+    if (plan.creations.length > 0) {
+      this.audio.playSpecialCreated();
+    }
     plan.creations.forEach((creation) => {
       this.specials[creation.row][creation.col] = creation.special;
       if (creation.special === SPECIAL_ULTIMATE) {
@@ -767,7 +877,8 @@ export class Match3Scene extends Phaser.Scene {
       return;
     }
     this.audio.playClear(fxPlan, combo);
-    this.cameras.main.shake(fxPlan.cameraShakeDurationMs, fxPlan.cameraShakeIntensity);
+    // Phaser multiplies shake by both canvas width and zoom, so undo one of them.
+    this.cameras.main.shake(fxPlan.cameraShakeDurationMs, fxPlan.cameraShakeIntensity / RENDER_SCALE);
     this.clusterBurst(removeSet, fxPlan);
     let remaining = removeSet.size;
     const finishOne = () => {
@@ -895,6 +1006,7 @@ export class Match3Scene extends Phaser.Scene {
     this.state = "busy";
     this.clearHint();
     const removeSet = expandRemoval(new Set([cellKey(cell)]), new Set(), this.specials);
+    this.audio.playBlast();
     const fxPlan = removalFxPlan(removeSet.size, 2);
     const gained = scoreForRemoval(removeSet.size, 1);
     this.levelScore += gained;
@@ -956,17 +1068,41 @@ export class Match3Scene extends Phaser.Scene {
     shuffleBoard(this.board, this.specials);
     this.audio.playShuffle();
     this.renderBoard({ dropIn: true });
+    this.saveProgress();
     this.updateUi();
   }
 
-  private pauseGame() {
+  private returnToPlay() {
+    this.state = "playing";
+    if (this.pauseWhenSettled) {
+      this.pauseGame(true);
+      return;
+    }
+    this.saveProgress();
+    this.updateUi();
+  }
+
+  private pauseForBackground() {
+    if (this.state === "busy") {
+      // Let the running cascade settle first; pausing mid-animation would corrupt the turn.
+      this.pauseWhenSettled = true;
+      this.audio.stopMusic();
+      return;
+    }
+    this.pauseGame(true);
+  }
+
+  private pauseGame(silent = false) {
     if (this.state !== "playing") {
       return;
     }
     this.state = "paused";
+    this.pauseWhenSettled = false;
+    this.dragStart = undefined;
     if (this.timer) this.timer.paused = true;
+    this.saveProgress();
     this.audio.stopMusic();
-    this.audio.playSelect();
+    if (!silent) this.audio.playSelect();
     this.dispatchOverlay({
       mode: "pause",
       title: "已暫停",
@@ -995,6 +1131,7 @@ export class Match3Scene extends Phaser.Scene {
     this.audio.stopMusic();
     this.audio.playLevelClear();
     this.updateBest(true);
+    saveRun({ level: this.level + 1, totalAtLevelStart: this.totalScore });
     const nextTier = skinTierForLevel(this.level + 1);
     this.dispatchOverlay({
       mode: "level",
@@ -1015,23 +1152,29 @@ export class Match3Scene extends Phaser.Scene {
     this.audio.stopMusic();
     this.audio.playGameOver();
     this.updateBest(true);
+    saveRun({ level: this.level, totalAtLevelStart: this.totalAtLevelStart });
     this.dispatchOverlay({
       mode: "gameover",
       title: "時間到",
-      text: `你抵達第 ${this.level} 關，最佳紀錄會保留在本機。`,
+      text: `第 ${this.level} 關還差 ${this.target - this.levelScore} 分，再挑戰一次！`,
       big: `總分 ${this.totalScore}`,
-      button: "重新開局"
+      button: this.level === 1 ? "再試一次" : `再試第 ${this.level} 關`,
+      canRestart: this.level > 1
     });
     this.updateUi();
   }
 
   private showMenu() {
+    const run = loadRun();
+    const canContinue = isWorthContinuing(run);
     this.dispatchOverlay({
       mode: "menu",
       title: "寶石方塊",
       text: "交換相鄰寶石，湊三連以上消除。關卡越高，礦脈會出現更稀有的寶石。",
       big: "Gem Blocks",
-      button: "開始開採"
+      button: canContinue ? `繼續第 ${run.level} 關` : "開始遊戲",
+      canContinue,
+      canRestart: canContinue
     });
     this.updateUi();
   }
@@ -1110,28 +1253,18 @@ export class Match3Scene extends Phaser.Scene {
       onComplete: () => core.destroy()
     });
 
-    const highlight = this.add.circle(p.x, p.y, 12, 0xffffff, 0.62);
-    highlight.setDepth(86);
+    const highlight = this.addDisc(p.x, p.y, 12, 0xffffff, 0.62).setDepth(86);
     this.tweens.add({
       targets: highlight,
-      radius: fxPlan.flashRadius,
+      displayWidth: fxPlan.flashRadius * 2,
+      displayHeight: fxPlan.flashRadius * 2,
       alpha: 0,
       duration: fxPlan.durationMs * 0.65,
       ease: "Cubic.easeOut",
       onComplete: () => highlight.destroy()
     });
 
-    const ring = this.add.circle(p.x, p.y, 8);
-    ring.setStrokeStyle(5, 0xfff3b0, 0.86);
-    ring.setDepth(86);
-    this.tweens.add({
-      targets: ring,
-      radius: fxPlan.ringRadius,
-      alpha: 0,
-      duration: fxPlan.durationMs,
-      ease: "Expo.easeOut",
-      onComplete: () => ring.destroy()
-    });
+    this.expandRing(p.x, p.y, 8, fxPlan.ringRadius, 0xfff3b0, 0.86, 86, fxPlan.durationMs, "Expo.easeOut");
 
     for (let i = 0; i < fxPlan.shardsPerGem; i += 1) {
       const angle = (Math.PI * 2 * i) / fxPlan.shardsPerGem + Phaser.Math.FloatBetween(-0.18, 0.18);
@@ -1191,17 +1324,7 @@ export class Match3Scene extends Phaser.Scene {
 
     const centerX = totalX / removeSet.size;
     const centerY = totalY / removeSet.size;
-    const wave = this.add.circle(centerX, centerY, 18);
-    wave.setStrokeStyle(7, 0x8ff7ff, 0.62);
-    wave.setDepth(83);
-    this.tweens.add({
-      targets: wave,
-      radius: fxPlan.ringRadius * 1.35,
-      alpha: 0,
-      duration: fxPlan.durationMs + 220,
-      ease: "Expo.easeOut",
-      onComplete: () => wave.destroy()
-    });
+    this.expandRing(centerX, centerY, 18, fxPlan.ringRadius * 1.35, 0x8ff7ff, 0.62, 83, fxPlan.durationMs + 220, "Expo.easeOut");
 
     const sweep = this.add.rectangle(centerX, centerY, fxPlan.ringRadius * 2.4, 9, 0xffffff, 0.22);
     sweep.setDepth(84);
@@ -1219,17 +1342,7 @@ export class Match3Scene extends Phaser.Scene {
 
   private pulseCell(cell: Cell, color: number) {
     const p = this.cellToWorld(cell);
-    const ring = this.add.circle(p.x, p.y, 10);
-    ring.setStrokeStyle(4, color, 0.9);
-    ring.setDepth(82);
-    this.tweens.add({
-      targets: ring,
-      radius: 45,
-      alpha: 0,
-      duration: 360,
-      ease: "Cubic.easeOut",
-      onComplete: () => ring.destroy()
-    });
+    this.expandRing(p.x, p.y, 10, 45, color, 0.9, 82, 360, "Cubic.easeOut");
   }
 
   private updateUi(extra: { combo?: number; gained?: number; specialNotice?: string } = {}) {
@@ -1331,17 +1444,14 @@ export class Match3Scene extends Phaser.Scene {
 export const MATCH3_GAME_CONFIG: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
   parent: "game",
-  width: WIDTH,
-  height: HEIGHT,
+  width: Math.round(WIDTH * RENDER_SCALE),
+  height: Math.round(HEIGHT * RENDER_SCALE),
   backgroundColor: "rgba(0,0,0,0)",
   transparent: true,
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH
   },
-  fps: {
-    target: 30,
-    forceSetTimeOut: true
-  },
+  fps: { target: 60 },
   scene: [Match3Scene]
 };

@@ -7,10 +7,10 @@ export class GemRefillQueue {
   private readonly random: () => number;
   revision = 0;
 
-  constructor(random: () => number = Math.random, previewSize = 6) {
+  constructor(random: () => number = Math.random, previewSize = 6, initial?: readonly GemValue[]) {
     this.random = random;
     this.size = Math.max(1, Math.floor(previewSize));
-    this.values = Array.from({ length: this.size }, () => this.createNormalGem());
+    this.values = Array.from({ length: this.size }, (_, index) => initial?.[index] ?? this.createNormalGem());
   }
 
   next() {

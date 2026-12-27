@@ -8,6 +8,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="apple-touch-icon" sizes="180x180" href="/assets/gem-blocks-icon-180.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="/assets/gem-blocks-icon-64.png" />
+    <meta name="description" content="交換相鄰寶石、製造連鎖消除的寶石消除遊戲，免安裝、可離線遊玩。" />
     <title>寶石方塊</title>
   </head>
   <body>
@@ -15,37 +16,35 @@
       <section id="hud" class="top-hud" aria-label="遊戲狀態">
         <div class="brand-timer-panel">
           <img class="game-logo" src="/assets/gem-blocks-logo.webp" alt="寶石方塊" />
+          <div class="hud-stage">
+            <strong class="level-badge">第 <span id="ui-level">1</span> 關</strong>
+            <span id="ui-tier">經典切面</span>
+          </div>
           <div class="timer-well">
             <span class="timer-label">剩餘時間</span>
             <span id="ui-time" class="hud-main-timer">2:30</span>
           </div>
         </div>
 
-        <div class="hud-data-panel">
-          <div class="hud-stage-row">
-            <strong class="level-badge">第 <span id="ui-level">1</span> 關</strong>
-            <span id="ui-tier">經典切面</span>
+        <div id="progress-panel" class="hud-info-panel" aria-label="關卡進度">
+          <div class="hud-goal-value">
+            <span class="hud-goal-label">得分</span>
+            <strong id="ui-score">0</strong>
+            <span class="hud-goal-target">目標 <span id="ui-target-value">1300</span></span>
           </div>
-
-          <div id="progress-panel" class="hud-info-panel" aria-label="關卡進度">
-            <span class="hud-goal-label">本關目標</span>
-            <div class="hud-goal-value">
-              <strong id="ui-score">0</strong><span class="goal-separator">／</span><span id="ui-target-value">1300</span>
-            </div>
-            <div class="progress-track" role="progressbar" aria-label="本關得分進度" aria-valuemin="0" aria-valuemax="1300" aria-valuenow="0"><div id="ui-progress"></div></div>
-          </div>
+          <div class="progress-track" role="progressbar" aria-label="本關得分進度" aria-valuemin="0" aria-valuemax="1300" aria-valuenow="0"><div id="ui-progress"></div></div>
         </div>
       </section>
 
       <section class="gem-legend" aria-label="下一批寶石">
-        <span class="preview-label">下一批 <span aria-hidden="true">→</span></span>
+        <span class="preview-label">下一批</span>
         <div class="preview-gems" aria-label="由左至右依序補入">
-        <span class="legend-gem" data-preview-slot="0" data-gem="0"></span>
-        <span class="legend-gem" data-preview-slot="1" data-gem="1"></span>
-        <span class="legend-gem" data-preview-slot="2" data-gem="2"></span>
-        <span class="legend-gem" data-preview-slot="3" data-gem="3"></span>
-        <span class="legend-gem" data-preview-slot="4" data-gem="4"></span>
-        <span class="legend-gem" data-preview-slot="5" data-gem="5"></span>
+          <span class="preview-slot"><span class="legend-gem" data-preview-slot="0" data-gem="0"></span></span>
+          <span class="preview-slot"><span class="legend-gem" data-preview-slot="1" data-gem="1"></span></span>
+          <span class="preview-slot"><span class="legend-gem" data-preview-slot="2" data-gem="2"></span></span>
+          <span class="preview-slot"><span class="legend-gem" data-preview-slot="3" data-gem="3"></span></span>
+          <span class="preview-slot"><span class="legend-gem" data-preview-slot="4" data-gem="4"></span></span>
+          <span class="preview-slot"><span class="legend-gem" data-preview-slot="5" data-gem="5"></span></span>
         </div>
       </section>
 
@@ -78,8 +77,10 @@
             <p class="summary-record">最佳紀錄 <span id="ui-best">0 / Lv.1</span></p>
           </section>
           <div class="menu-actions">
-            <button id="overlay-button" type="button">開始遊戲</button>
+            <button id="overlay-button" type="button" disabled>載入中…</button>
+            <button id="restart-button" class="hidden" type="button">從第 1 關重新開始</button>
             <button id="rules-button" type="button">遊戲規則</button>
+            <a id="privacy-link" href="./privacy/">隱私權政策</a>
           </div>
         </div>
         <section id="rules-panel" class="rules-panel hidden" role="dialog" aria-modal="true" aria-labelledby="rules-title">
@@ -92,6 +93,7 @@
               <li>四顆連線會進化方向寶石，五顆連線會進化終極星鑽。</li>
               <li>將終極星鑽與任一顏色交換，可消除全場同色寶石。</li>
               <li>找不到步數時，每局可使用三次洗牌。</li>
+              <li>進度會自動保存在這台裝置，下次可以接著玩。</li>
             </ul>
             <button id="rules-close" type="button">返回</button>
           </div>

@@ -1,4 +1,7 @@
 import type { RemovalFxPlan } from "./fx";
+import { MUSIC_LOOP_STEPS, scheduleMusicStep, STEP_SECONDS } from "./music";
+import * as sfx from "./sfx";
+import { createMixer, MUSIC_LEVEL, type Mixer } from "./synth";
 
 declare global {
   interface Window {
@@ -6,41 +9,19 @@ declare global {
   }
 }
 
-type ToneOptions = {
-  frequency: number;
-  duration: number;
-  gain: number;
-  delay?: number;
-  type?: OscillatorType;
-};
-
-export type MusicStep = {
-  frequency: number;
-  duration: number;
-  gain: number;
-};
-
-const MUSIC_SCALE = [392, 440, 523.25, 587.33, 659.25, 783.99];
-const MUSIC_MOTIF = [0, 2, 4, 2, 1, 3, 5, 3];
 const AUDIO_STORAGE_KEY = "gem-blocks-audio-enabled-v1";
 const AUDIO_PREFERENCE_VERSION = "2";
 
-export function musicStepForBeat(beat: number): MusicStep {
-  const index = MUSIC_MOTIF[((beat % MUSIC_MOTIF.length) + MUSIC_MOTIF.length) % MUSIC_MOTIF.length];
-  const accented = beat % 4 === 0;
-
-  return {
-    frequency: MUSIC_SCALE[index],
-    duration: accented ? 0.38 : 0.22,
-    gain: accented ? 0.032 : 0.022
-  };
-}
+const SCHEDULE_INTERVAL_MS = 90;
+const SCHEDULE_AHEAD_SECONDS = 0.3;
 
 export class GemAudio {
   private context?: AudioContext;
-  private master?: GainNode;
+  private mixer?: Mixer;
   private musicTimer?: number;
-  private beat = 0;
+  private musicWanted = false;
+  private step = 0;
+  private nextStepAt = 0;
   private enabledValue = true;
   private readonly preferenceVersionKey: string;
 
@@ -58,7 +39,8 @@ export class GemAudio {
       return;
     }
     const context = this.ensureContext();
-    if (context?.state === "suspended") {
+    // iOS also reports a non-standard "interrupted" state after calls.
+    if (context && context.state !== "running") {
       try {
         await context.resume();
       } catch {
@@ -88,144 +70,114 @@ export class GemAudio {
     if (!this.enabledValue || this.musicTimer !== undefined) {
       return;
     }
+    this.musicWanted = true;
     void this.unlock().then(() => {
-      if (!this.enabledValue || this.musicTimer !== undefined) {
+      // Playback may have been stopped while the browser was still resuming audio.
+      if (!this.musicWanted || !this.enabledValue || this.musicTimer !== undefined) {
         return;
       }
-      const playBeat = () => {
-        if (!this.enabledValue) {
-          return;
+      const mixer = this.ensureMixer();
+      if (!mixer) {
+        return;
+      }
+      const now = mixer.context.currentTime;
+      mixer.music.gain.cancelScheduledValues(now);
+      mixer.music.gain.setTargetAtTime(MUSIC_LEVEL, now, 0.25);
+      this.nextStepAt = now + 0.08;
+      // Notes are placed on the audio clock ahead of time, so busy frames cannot make the tempo wobble.
+      const schedule = () => {
+        const current = mixer.context.currentTime;
+        if (this.nextStepAt < current) {
+          this.nextStepAt = current + 0.05;
         }
-        const step = musicStepForBeat(this.beat);
-        this.playTone({ ...step, type: this.beat % 4 === 0 ? "triangle" : "sine" });
-        if (this.beat % 8 === 0) {
-          this.playTone({ frequency: step.frequency / 2, duration: 0.5, gain: 0.018, type: "sine" });
+        while (this.nextStepAt < current + SCHEDULE_AHEAD_SECONDS) {
+          scheduleMusicStep(mixer, this.step, this.nextStepAt);
+          this.step = (this.step + 1) % MUSIC_LOOP_STEPS;
+          this.nextStepAt += STEP_SECONDS;
         }
-        this.beat += 1;
       };
-      playBeat();
-      this.musicTimer = window.setInterval(playBeat, 430);
+      schedule();
+      this.musicTimer = window.setInterval(schedule, SCHEDULE_INTERVAL_MS);
     });
   }
 
   stopMusic() {
+    this.musicWanted = false;
     if (this.musicTimer !== undefined) {
       window.clearInterval(this.musicTimer);
       this.musicTimer = undefined;
+    }
+    if (this.mixer) {
+      const now = this.mixer.context.currentTime;
+      this.mixer.music.gain.cancelScheduledValues(now);
+      this.mixer.music.gain.setTargetAtTime(0, now, 0.06);
     }
   }
 
   destroy() {
     this.stopMusic();
-    this.master?.disconnect();
+    void this.context?.close().catch(() => {});
     this.context = undefined;
-    this.master = undefined;
+    this.mixer = undefined;
   }
 
   playSelect() {
-    this.playTone({ frequency: 1174.66, duration: 0.08, gain: 0.045, type: "sine" });
+    this.play(sfx.selectSfx);
   }
 
   playSwap() {
-    this.playTone({ frequency: 587.33, duration: 0.1, gain: 0.038, type: "triangle" });
-    this.playTone({ frequency: 783.99, duration: 0.1, gain: 0.034, delay: 0.055, type: "triangle" });
+    this.play(sfx.swapSfx);
   }
 
   playInvalid() {
-    this.playTone({ frequency: 220, duration: 0.1, gain: 0.036, type: "sawtooth" });
-    this.playTone({ frequency: 196, duration: 0.08, gain: 0.028, delay: 0.075, type: "sawtooth" });
+    this.play(sfx.invalidSfx);
   }
 
   playHint() {
-    this.playTone({ frequency: 1567.98, duration: 0.09, gain: 0.035, type: "sine" });
-    this.playTone({ frequency: 1975.53, duration: 0.12, gain: 0.026, delay: 0.07, type: "sine" });
+    this.play(sfx.hintSfx);
   }
 
   playShuffle() {
-    this.playNoise(0.18, 0.035);
-    this.playTone({ frequency: 329.63, duration: 0.16, gain: 0.032, type: "triangle" });
+    this.play(sfx.shuffleSfx);
   }
 
   playLevelStart() {
-    [523.25, 659.25, 783.99].forEach((frequency, index) => {
-      this.playTone({ frequency, duration: 0.16, gain: 0.034, delay: index * 0.07, type: "triangle" });
-    });
+    this.play(sfx.levelStartSfx);
   }
 
   playLevelClear() {
-    [783.99, 987.77, 1318.51, 1567.98].forEach((frequency, index) => {
-      this.playTone({ frequency, duration: 0.18, gain: 0.04, delay: index * 0.08, type: "sine" });
-    });
+    this.play(sfx.levelClearSfx);
   }
 
   playGameOver() {
-    [392, 329.63, 261.63].forEach((frequency, index) => {
-      this.playTone({ frequency, duration: 0.22, gain: 0.032, delay: index * 0.11, type: "triangle" });
-    });
+    this.play(sfx.gameOverSfx);
   }
 
   playClear(plan: RemovalFxPlan, combo: number) {
-    this.playNoise(0.12, 0.022 + Math.min(combo, 4) * 0.006);
-    plan.chimeNotes.forEach((frequency, index) => {
-      this.playTone({
-        frequency,
-        duration: 0.12 + index * 0.015,
-        gain: 0.04,
-        delay: index * 0.045,
-        type: "sine"
-      });
-    });
+    this.play((mixer, at) => sfx.clearSfx(mixer, at, plan.chimeNotes, combo));
   }
 
-  private playTone(options: ToneOptions) {
+  playSpecialCreated() {
+    this.play(sfx.specialSfx);
+  }
+
+  playBlast() {
+    this.play(sfx.blastSfx);
+  }
+
+  private play(effect: (mixer: Mixer, at: number) => void) {
     if (!this.enabledValue) {
       return;
     }
-    const context = this.ensureContext();
-    if (!context || !this.master) {
-      return;
+    const mixer = this.ensureMixer();
+    if (mixer) {
+      effect(mixer, mixer.context.currentTime + 0.005);
     }
-
-    const start = context.currentTime + (options.delay ?? 0);
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = options.type ?? "sine";
-    oscillator.frequency.setValueAtTime(options.frequency, start);
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(options.gain, start + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + options.duration);
-    oscillator.connect(gain);
-    gain.connect(this.master);
-    oscillator.start(start);
-    oscillator.stop(start + options.duration + 0.03);
   }
 
-  private playNoise(duration: number, gainLevel: number) {
-    if (!this.enabledValue) {
-      return;
-    }
-    const context = this.ensureContext();
-    if (!context || !this.master) {
-      return;
-    }
-
-    const buffer = context.createBuffer(1, Math.floor(context.sampleRate * duration), context.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let index = 0; index < data.length; index += 1) {
-      data[index] = (Math.random() * 2 - 1) * (1 - index / data.length);
-    }
-
-    const source = context.createBufferSource();
-    const filter = context.createBiquadFilter();
-    const gain = context.createGain();
-    filter.type = "highpass";
-    filter.frequency.value = 1800;
-    gain.gain.value = gainLevel;
-    source.buffer = buffer;
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.master);
-    source.start();
+  private ensureMixer() {
+    this.ensureContext();
+    return this.mixer;
   }
 
   private ensureContext() {
@@ -238,9 +190,7 @@ export class GemAudio {
         return undefined;
       }
       this.context = new AudioContextCtor();
-      this.master = this.context.createGain();
-      this.master.gain.value = 0.52;
-      this.master.connect(this.context.destination);
+      this.mixer = createMixer(this.context);
     }
     return this.context;
   }

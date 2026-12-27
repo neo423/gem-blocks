@@ -208,10 +208,10 @@ export function expandRemoval(matched: Set<number>, creationKeys: Set<number>, s
   const queue: number[] = [];
 
   matched.forEach((key) => {
-    if (creationKeys.has(key)) {
-      return;
+    // A new special keeps its cell, but an older special it replaces must still fire.
+    if (!creationKeys.has(key)) {
+      remove.add(key);
     }
-    remove.add(key);
     const { row, col } = cellFromKey(key);
     if (specials[row][col] !== SPECIAL_NONE) {
       queue.push(key);

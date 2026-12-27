@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import "./style.css";
 import { MATCH3_GAME_CONFIG } from "./game/match3/Match3Scene";
 import type { OverlayState } from "./game/match3/types";
+import { setUpInstall } from "./pwa";
 
 type UiState = {
   level: number;
@@ -54,18 +55,22 @@ const ui = {
   summaryCombo: document.querySelector<HTMLElement>("#summary-combo")!,
   newRecord: document.querySelector<HTMLElement>("#new-record")!,
   overlayButton: document.querySelector<HTMLButtonElement>("#overlay-button")!,
+  restartButton: document.querySelector<HTMLButtonElement>("#restart-button")!,
   rulesButton: document.querySelector<HTMLButtonElement>("#rules-button")!,
   rulesPanel: document.querySelector<HTMLElement>("#rules-panel")!,
   rulesClose: document.querySelector<HTMLButtonElement>("#rules-close")!
 };
 
 let overlayMode: OverlayState["mode"] = "menu";
+let canContinue = false;
+let restartConfirmTimer = 0;
 let renderedPreviewRevision = -1;
 let scoreFrame = 0;
 let toastTimer = 0;
 let specialNoticeActive = false;
 
 new Phaser.Game(MATCH3_GAME_CONFIG);
+setUpInstall();
 
 window.addEventListener("gem-ui", (event) => {
   updateUi((event as CustomEvent<UiState>).detail);
@@ -108,7 +113,7 @@ window.addEventListener("keydown", (event) => {
 });
 ui.overlayButton.addEventListener("click", () => {
   if (overlayMode === "menu") {
-    dispatchAction("start");
+    dispatchAction(canContinue ? "continue" : "start");
     return;
   }
   if (overlayMode === "pause") {
@@ -119,8 +124,24 @@ ui.overlayButton.addEventListener("click", () => {
     dispatchAction("next");
     return;
   }
+  dispatchAction("retry");
+});
+ui.restartButton.addEventListener("click", () => {
+  // Restarting erases the saved run, so a stray tap must not be enough.
+  if (!ui.restartButton.classList.contains("is-confirming")) {
+    ui.restartButton.classList.add("is-confirming");
+    ui.restartButton.textContent = "進度會清除，再按一次確定";
+    restartConfirmTimer = window.setTimeout(resetRestartButton, 4000);
+    return;
+  }
   dispatchAction("restart");
 });
+
+function resetRestartButton() {
+  window.clearTimeout(restartConfirmTimer);
+  ui.restartButton.classList.remove("is-confirming");
+  ui.restartButton.textContent = "從第 1 關重新開始";
+}
 
 function dispatchAction(action: string) {
   window.dispatchEvent(new CustomEvent("gem-action", { detail: action }));
@@ -199,6 +220,8 @@ function showOverlay(state: OverlayState) {
   cancelAnimationFrame(scoreFrame);
   clearToast();
   overlayMode = state.mode;
+  canContinue = Boolean(state.canContinue);
+  resetRestartButton();
   ui.rulesPanel.classList.add("hidden");
   ui.overlay.dataset.mode = state.mode;
   ui.overlayTitle.textContent = state.title;
@@ -214,7 +237,9 @@ function showOverlay(state: OverlayState) {
     ui.newRecord.classList.toggle("hidden", !newBest || state.mode === "pause");
     animateTotal(totalScore, state.mode !== "pause");
   }
-  ui.overlayButton.textContent = state.mode === "menu" ? "開始遊戲" : state.button;
+  ui.overlayButton.textContent = state.button;
+  ui.overlayButton.disabled = false;
+  ui.restartButton.classList.toggle("hidden", !state.canRestart);
   ui.overlay.classList.remove("hidden");
 }
 

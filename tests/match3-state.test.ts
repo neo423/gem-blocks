@@ -19,7 +19,8 @@ function makeScene() {
   scene.textures = { exists: () => true, getBase64: () => "data:image/png;base64,test" };
   scene.audio = {
     enabled: false, unlock: async () => {}, startMusic() {}, stopMusic() {},
-    playSelect() {}, playLevelStart() {}, playShuffle() {}, playHint() {}, playLevelClear() {}, playGameOver() {}
+    playSelect() {}, playLevelStart() {}, playShuffle() {}, playHint() {}, playLevelClear() {}, playGameOver() {},
+    playBlast() {}, playSpecialCreated() {}
   };
   scene.renderBoard = vi.fn();
   scene.startSparkles = vi.fn();
@@ -55,6 +56,143 @@ describe("match-3 state transitions", () => {
     window.addEventListener("gem-ui", (event) => states.push((event as CustomEvent).detail));
     scene.resetLevel(level, true);
     expect(states.at(-1)).toMatchObject({ state: "playing", level, shufflesLeft: 3 });
+  });
+
+  describe("when the page goes to the background", () => {
+    const hidePage = (scene: any) => {
+      vi.stubGlobal("document", { hidden: true });
+      scene.visibilityHandler();
+    };
+
+    test("an idle round pauses, stops the clock and silences music", () => {
+      const scene = makeScene();
+      scene.audio.stopMusic = vi.fn();
+      scene.audio.playSelect = vi.fn();
+      scene.startTimer();
+      hidePage(scene);
+      advance(scene, 5000);
+      expect(scene.state).toBe("paused");
+      expect(scene.timeLeft).toBe(150);
+      expect(scene.audio.stopMusic).toHaveBeenCalled();
+      expect(scene.audio.playSelect).not.toHaveBeenCalled();
+      scene.resumeGame();
+      expect(scene.state).toBe("playing");
+    });
+
+    test("a running cascade settles before the round pauses", () => {
+      const scene = makeScene();
+      scene.audio.stopMusic = vi.fn();
+      scene.board = Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % 6));
+      scene.specials = createEmptySpecialBoard();
+      scene.specials[4][3] = SPECIAL_ROW;
+      scene.state = "busy";
+      hidePage(scene);
+      expect(scene.state).toBe("busy");
+      expect(scene.audio.stopMusic).toHaveBeenCalled();
+      scene.resolveBoard(2);
+      expect(scene.state).toBe("paused");
+      scene.resumeGame();
+      scene.state = "busy";
+      scene.resolveBoard(2);
+      expect(scene.state).toBe("playing");
+    });
+
+    test.each(["menu", "over"])("the %s screen is left alone", (state) => {
+      const scene = makeScene();
+      scene.state = state;
+      hidePage(scene);
+      expect(scene.state).toBe(state);
+    });
+  });
+
+  test("retrying keeps the level and rolls the score back to where the level began", () => {
+    const scene = makeScene();
+    scene.totalScore = 5000;
+    scene.resetLevel(4, true);
+    scene.levelScore = 700;
+    scene.totalScore = 5700;
+    scene.shufflesLeft = 0;
+    let overlay: any;
+    window.addEventListener("gem-overlay", event => { overlay = (event as CustomEvent).detail; });
+    scene.gameOver();
+    expect(overlay).toMatchObject({ button: "再試第 4 關", canRestart: true });
+    scene.handleUiAction("retry");
+    expect(scene).toMatchObject({ level: 4, levelScore: 0, totalScore: 5000, shufflesLeft: 3, state: "playing" });
+    scene.gameOver();
+    scene.handleUiAction("restart");
+    expect(scene).toMatchObject({ level: 1, totalScore: 0 });
+    scene.gameOver();
+    expect(overlay).toMatchObject({ button: "再試一次", canRestart: false });
+  });
+
+  describe("saved progress", () => {
+    beforeEach(() => {
+      const store = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => store.set(key, value)
+      });
+    });
+    const reopen = () => {
+      const scene = makeScene();
+      scene.state = "menu";
+      let overlay: any;
+      window.addEventListener("gem-overlay", event => { overlay = (event as CustomEvent).detail; });
+      scene.showMenu();
+      return { scene, overlay };
+    };
+
+    test("a round interrupted mid-level continues exactly where it stopped", () => {
+      const scene = makeScene();
+      scene.totalScore = 5000;
+      scene.bestScore = 5200;
+      scene.resetLevel(4, true);
+      scene.levelScore = 700;
+      scene.totalScore = 5700;
+      scene.timeLeft = 60;
+      scene.shufflePlayerBoard();
+      scene.pauseGame(true);
+
+      const { scene: next, overlay } = reopen();
+      expect(overlay).toMatchObject({ mode: "menu", button: "繼續第 4 關", canContinue: true, canRestart: true });
+      next.handleUiAction("continue");
+      expect(next).toMatchObject({
+        state: "playing", level: 4, levelScore: 700, totalScore: 5700, totalAtLevelStart: 5000,
+        bestAtLevelStart: 5200, timeLeft: 60, shufflesLeft: 2, board: scene.board, specials: scene.specials
+      });
+      expect(next.refillQueue.preview()).toEqual(scene.refillQueue.preview());
+    });
+
+    test("closing the results screen keeps the next level unlocked", () => {
+      const scene = makeScene();
+      scene.resetLevel(3, true);
+      scene.levelScore = scene.totalScore = 2000;
+      scene.completeLevel();
+      const { scene: next, overlay } = reopen();
+      expect(overlay.button).toBe("繼續第 4 關");
+      next.handleUiAction("continue");
+      expect(next).toMatchObject({ level: 4, levelScore: 0, totalScore: 2000 });
+    });
+
+    test("closing after time runs out retries the same level from its start", () => {
+      const scene = makeScene();
+      scene.totalScore = 3000;
+      scene.resetLevel(5, true);
+      scene.levelScore = 400;
+      scene.totalScore = 3400;
+      scene.gameOver();
+      const { scene: next } = reopen();
+      next.handleUiAction("continue");
+      expect(next).toMatchObject({ level: 5, levelScore: 0, totalScore: 3000 });
+    });
+
+    test("a first visit and a restarted run both offer a fresh start", () => {
+      expect(reopen().overlay).toMatchObject({ button: "開始遊戲", canContinue: false, canRestart: false });
+      const scene = makeScene();
+      scene.resetLevel(6, true);
+      scene.handleUiAction("restart");
+      expect(reopen().overlay).toMatchObject({ button: "開始遊戲", canContinue: false });
+    });
   });
 
   test("a new round resets the timer instead of carrying the previous fraction", () => {
@@ -107,7 +245,8 @@ describe("match-3 state transitions", () => {
     scene.add = {
       circle: () => ({}),
       image: (_x: number, _y: number, key: string) => ({
-        texture: { key }, setOrigin() {}, setDisplaySize() {}
+        texture: { key }, setOrigin() { return this; }, setDisplaySize() { return this; },
+        setTint() { return this; }, setAlpha() { return this; }
       }),
       container: () => ({
         list: [] as any[], setSize() {}, setDepth() {}, setData() {},
@@ -154,8 +293,8 @@ describe("match-3 state transitions", () => {
     scene.textures.get = () => ({ has: () => true });
     scene.add = {
       circle: () => ({}),
-      image: () => ({ width: 0, height: 0, setOrigin() {},
-        setDisplaySize(w: number, h: number) { this.width = w; this.height = h; } }),
+      image: () => ({ width: 0, height: 0, setOrigin() {}, setTint() { return this; }, setAlpha() { return this; },
+        setDisplaySize(w: number, h: number) { this.width = w; this.height = h; return this; } }),
       container: () => ({ list: [] as any[], setSize() {}, setDepth() {}, setData() {},
         add(children: any[]) { this.list.push(...children); } })
     };
