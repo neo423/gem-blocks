@@ -14,8 +14,4 @@ describe("Match3 mobile performance", () => {
     expect(scene).not.toContain("this.add.graphics().setDepth(20");
     expect(scene).not.toMatch(/const halo = this\.add\.circle/);
   });
-
-  test("keeps the round countdown on a one-second clock", () => {
-    expect(scene).toMatch(/delay:\s*1000,\s*loop:\s*true,/);
-  });
 });

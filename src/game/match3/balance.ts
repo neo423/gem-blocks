@@ -14,9 +14,6 @@ export const SPECIAL_ULTIMATE = 3;
 export const SPECIAL_BOMB = 4;
 
 export const SHUFFLES_PER_LEVEL = 3;
-export const BASE_LEVEL_TIME_SECONDS = 150;
-export const BASE_TARGET_SCORE = 1300;
-export const TARGET_STEP_SCORE = 300;
 
 export const GEM_SCORE = 12;
 export const COMBO_BONUS = 0.45;
@@ -27,11 +24,6 @@ export const SKIN_TIERS: SkinTier[] = [
   { key: "arcane", name: "魔法水晶", minLevel: 7, sparkle: 0.9, rimLight: 0xbff7ff },
   { key: "celestial", name: "星辰寶石", minLevel: 11, sparkle: 1, rimLight: 0xf6e6ff }
 ];
-
-// Points per move stay flat across levels, so targets must grow linearly to remain reachable.
-export function targetForLevel(level: number) {
-  return BASE_TARGET_SCORE + TARGET_STEP_SCORE * (level - 1);
-}
 
 export function scoreForRemoval(removedCount: number, combo: number) {
   return Math.round(removedCount * GEM_SCORE * (1 + Math.max(0, combo - 1) * COMBO_BONUS));

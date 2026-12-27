@@ -1,8 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+  anyMatch,
   applyGravity,
   applyGravityWithPlan,
   cellKey,
+  crackIce,
+  createEmptyIceBoard,
   createEmptySpecialBoard,
   expandRemoval,
   findHint,
@@ -10,6 +13,7 @@ import {
   findRuns,
   makeBoard,
   planMatches,
+  shuffleBoard,
   skinTierForLevel,
   specialSwap,
   swapWouldMatch,
@@ -314,5 +318,65 @@ describe("match-3 logic", () => {
     expect(skinTierForLevel(4).key).toBe("rare");
     expect(skinTierForLevel(7).key).toBe("arcane");
     expect(skinTierForLevel(11).key).toBe("celestial");
+  });
+});
+
+describe("ice", () => {
+  const plain = () => Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % 6)) as Board;
+  const freeze = (...cells: number[][]) => {
+    const ice = createEmptyIceBoard();
+    cells.forEach(([row, col]) => { ice[row][col] = 1; });
+    return ice;
+  };
+  const keys = (...cells: number[][]) => new Set(cells.map(([row, col]) => cellKey({ row, col })));
+
+  test("breaks where it is hit or touches a cleared cell, but not diagonally", () => {
+    const ice = freeze([5, 3], [4, 4], [6, 5], [0, 0]);
+    const remove = keys([5, 3], [5, 4], [5, 5]);
+    expect(crackIce(ice, remove, new Set())).toEqual(keys([5, 3], [4, 4], [6, 5]));
+    expect(remove).toEqual(keys([5, 4], [5, 5]));
+    expect(ice).toEqual(freeze([0, 0]));
+  });
+
+  test("a frozen gem that stays does not break its neighbor", () => {
+    const ice = freeze([5, 3], [5, 2]);
+    crackIce(ice, keys([5, 3], [5, 4], [5, 5]), new Set());
+    expect(ice).toEqual(freeze([5, 2]));
+  });
+
+  test("a new special gem also breaks the ice around it", () => {
+    const ice = freeze([4, 3]);
+    expect(crackIce(ice, new Set(), keys([5, 3])).size).toBe(1);
+  });
+
+  test("falls together with its gem", () => {
+    const board = plain();
+    const ice = freeze([5, 2]);
+    const gem = board[5][2];
+    board[7][2] = board[8][2] = -1;
+    applyGravityWithPlan(board, createEmptySpecialBoard(), () => 0, ice);
+    expect(ice).toEqual(freeze([7, 2]));
+    expect(board[7][2]).toBe(gem);
+  });
+
+  test("hints never ask for a frozen gem to move", () => {
+    const board = plain();
+    [[0, 0], [0, 1], [1, 2]].forEach(([r, c]) => { board[r][c] = 5; });
+    board[0][2] = 1;
+    const open = findHint(board);
+    expect(open).not.toBeNull();
+    const ice = freeze(...open!.map(({ row, col }) => [row, col]));
+    const next = findHint(board, ice);
+    next?.forEach(({ row, col }) => expect(ice[row][col]).toBe(0));
+    expect(next).not.toEqual(open);
+  });
+
+  test("shuffling leaves frozen gems in place", () => {
+    const board = plain();
+    const ice = freeze([9, 1], [9, 2], [4, 4]);
+    const before = [board[9][1], board[9][2], board[4][4]];
+    shuffleBoard(board, createEmptySpecialBoard(), Math.random, ice);
+    expect([board[9][1], board[9][2], board[4][4]]).toEqual(before);
+    expect(anyMatch(board)).toBe(false);
   });
 });

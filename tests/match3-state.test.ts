@@ -7,10 +7,11 @@ const require = createRequire(import.meta.url);
 const Clock = require("phaser/src/time/Clock.js");
 vi.mock("phaser", () => ({ default: {
   Scene: class { sys = { events: new EventEmitter() }; },
-  AUTO: 0, Scale: { FIT: 0, CENTER_BOTH: 0 }
+  AUTO: 0, Scale: { FIT: 0, CENTER_BOTH: 0 }, Scenes: { Events: { SHUTDOWN: "shutdown" } }
 } }));
 import { Match3Scene } from "../src/game/match3/Match3Scene";
 import { createEmptySpecialBoard, skinTierForLevel } from "../src/game/match3/logic";
+import { LEVELS } from "../src/game/match3/levels";
 import { SPECIAL_BOMB, SPECIAL_ROW, SPECIAL_COLUMN, SPECIAL_ULTIMATE } from "../src/game/match3/balance";
 
 function makeScene() {
@@ -20,12 +21,33 @@ function makeScene() {
   scene.audio = {
     enabled: false, unlock: async () => {}, startMusic() {}, stopMusic() {},
     playSelect() {}, playLevelStart() {}, playShuffle() {}, playHint() {}, playLevelClear() {}, playGameOver() {},
-    playBlast() {}, playSpecialCreated() {}
+    playBlast() {}, playSpecialCreated() {}, playSwap() {}, playInvalid() {}, playClear() {}, playIce() {}
   };
   scene.renderBoard = vi.fn();
   scene.startSparkles = vi.fn();
   scene.state = "playing";
   return scene;
+}
+
+/** A settled board with no line of three anywhere. */
+const plainBoard = (colors = 6) => Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % colors));
+
+/** Skips animation: every clear settles at once. */
+function skipAnimations(scene: any) {
+  scene.animateSwap = (_a: any, _b: any, done: () => void) => done();
+  scene.animateRemoval = (_set: any, _fx: any, _combo: number, done: () => void) => done();
+  scene.animateGravity = (_plan: any, done: () => void) => done();
+  scene.createGem = scene.pulseCell = scene.fireBeam = scene.fireBlast = scene.animateColorLightning = () => {};
+}
+
+function runClock(scene: any) {
+  for (let i = 0; i < 200 && scene.state === "busy"; i += 1) advance(scene, 200);
+}
+
+function listen(name: string) {
+  const events: any[] = [];
+  window.addEventListener(name, (event) => events.push((event as CustomEvent).detail));
+  return events;
 }
 
 function advance(scene: any, ms: number) {
@@ -37,25 +59,40 @@ describe("match-3 state transitions", () => {
   beforeEach(() => vi.stubGlobal("window", new EventTarget()));
   afterEach(() => vi.unstubAllGlobals());
 
-  test("repeated pauses preserve fractional seconds of active play", () => {
+  test.each([1, 8, 20])("level %i immediately publishes its moves and goals", (level) => {
     const scene = makeScene();
-    scene.startTimer();
-    for (let i = 0; i < 10; i++) {
-      advance(scene, 300);
-      scene.pauseGame();
-      advance(scene, 5000);
-      scene.resumeGame();
-    }
-    expect(scene.timeLeft).toBe(147);
+    scene.state = "menu";
+    scene.adventure.unlocked = 20;
+    const states = listen("gem-ui");
+    scene.handleUiAction("play", level);
+    const { moves, goals } = LEVELS[level - 1];
+    expect(states.at(-1)).toMatchObject({ state: "playing", level, movesLeft: moves, shufflesLeft: 3, score: 0 });
+    expect(states.at(-1).goals).toEqual(goals.map((goal) => ({ goal, left: goal.count })));
   });
 
-  test.each([1, 4])("level %i immediately publishes playable UI state", (level) => {
+  test("the first screen already reports the sound setting", () => {
     const scene = makeScene();
-    scene.state = level === 1 ? "menu" : "over";
-    const states: any[] = [];
-    window.addEventListener("gem-ui", (event) => states.push((event as CustomEvent).detail));
-    scene.resetLevel(level, true);
-    expect(states.at(-1)).toMatchObject({ state: "playing", level, shufflesLeft: 3 });
+    vi.stubGlobal("document", new EventTarget());
+    ["createGemAtlasFrames", "bakeTextures", "createBoardInputZone"].forEach((step) => { scene[step] = () => {}; });
+    scene.cameras = { main: { setBackgroundColor() {}, setOrigin() { return this; }, setZoom() {} } };
+    scene.add = { image: () => ({ setOrigin() { return this; }, setDisplaySize() {} }) };
+    scene.events = { once() {} };
+    scene.state = "menu";
+    const states = listen("gem-ui");
+    scene.create();
+    expect(states.at(-1)).toMatchObject({ audioEnabled: false, state: "menu" });
+  });
+
+  test("locked and unknown levels cannot be opened", () => {
+    const scene = makeScene();
+    scene.state = "menu";
+    const overlays = listen("gem-overlay");
+    [2, 0, 21].forEach((level) => {
+      scene.handleUiAction("play", level);
+      scene.handleUiAction("goal", level);
+    });
+    expect(scene.state).toBe("menu");
+    expect(overlays).toEqual([]);
   });
 
   describe("when the page goes to the background", () => {
@@ -64,15 +101,12 @@ describe("match-3 state transitions", () => {
       scene.visibilityHandler();
     };
 
-    test("an idle round pauses, stops the clock and silences music", () => {
+    test("an idle round pauses and silences music", () => {
       const scene = makeScene();
       scene.audio.stopMusic = vi.fn();
       scene.audio.playSelect = vi.fn();
-      scene.startTimer();
       hidePage(scene);
-      advance(scene, 5000);
       expect(scene.state).toBe("paused");
-      expect(scene.timeLeft).toBe(150);
       expect(scene.audio.stopMusic).toHaveBeenCalled();
       expect(scene.audio.playSelect).not.toHaveBeenCalled();
       scene.resumeGame();
@@ -105,24 +139,169 @@ describe("match-3 state transitions", () => {
     });
   });
 
-  test("retrying keeps the level and rolls the score back to where the level began", () => {
-    const scene = makeScene();
-    scene.totalScore = 5000;
-    scene.resetLevel(4, true);
-    scene.levelScore = 700;
-    scene.totalScore = 5700;
-    scene.shufflesLeft = 0;
-    let overlay: any;
-    window.addEventListener("gem-overlay", event => { overlay = (event as CustomEvent).detail; });
-    scene.gameOver();
-    expect(overlay).toMatchObject({ title: "時間到！", button: "再試一次", canRestart: true });
-    scene.handleUiAction("retry");
-    expect(scene).toMatchObject({ level: 4, levelScore: 0, totalScore: 5000, shufflesLeft: 3, state: "playing" });
-    scene.gameOver();
-    scene.handleUiAction("restart");
-    expect(scene).toMatchObject({ level: 1, totalScore: 0 });
-    scene.gameOver();
-    expect(overlay).toMatchObject({ button: "再試一次", canRestart: false });
+  describe("moves", () => {
+    const readyScene = () => {
+      const scene = makeScene();
+      skipAnimations(scene);
+      scene.board = plainBoard();
+      scene.specials = createEmptySpecialBoard();
+      return scene;
+    };
+
+    test("a swap that lines up costs one move, a useless swap costs none", () => {
+      const scene = readyScene();
+      scene.trySwap({ row: 0, col: 0 }, { row: 0, col: 1 });
+      runClock(scene);
+      expect(scene).toMatchObject({ state: "playing", movesLeft: 20, score: 0 });
+
+      scene.board[0].splice(0, 4, 5, 5, 4, 5);
+      scene.board[1][2] = 1;
+      scene.trySwap({ row: 0, col: 2 }, { row: 0, col: 3 });
+      runClock(scene);
+      expect(scene.movesLeft).toBe(19);
+      expect(scene.score).toBeGreaterThan(0);
+    });
+
+    test("tapping a special gem costs one move however long the chain is", () => {
+      const scene = readyScene();
+      scene.specials[4][3] = SPECIAL_BOMB;
+      scene.handleTap({ row: 4, col: 3 });
+      runClock(scene);
+      expect(scene.movesLeft).toBe(19);
+    });
+
+    test("the last move ends the level only after everything has settled", () => {
+      const scene = readyScene();
+      const overlays = listen("gem-overlay");
+      scene.movesLeft = 1;
+      scene.goalsLeft = [15];
+      scene.specials[4][3] = SPECIAL_BOMB;
+      scene.board = plainBoard().map((row) => row.map((gem) => (gem === 0 ? 5 : gem))) as any;
+      scene.animateRemoval = (_s: any, _f: any, _c: number, done: () => void) => {
+        expect(overlays).toEqual([]);
+        done();
+      };
+      scene.refillQueue = { next: () => 0, preview: () => [0] };
+      scene.findPlayableHint = () => [{ row: 0, col: 0 }];
+      scene.resolveBoard = ((original) => function (this: any, combo: number) {
+        // The refills are irrelevant here; settle straight after the blast.
+        this.board = plainBoard();
+        return original.call(this, combo);
+      })(scene.resolveBoard);
+      scene.handleTap({ row: 4, col: 3 });
+      runClock(scene);
+      expect(scene.state).toBe("over");
+      expect(overlays.at(-1)).toMatchObject({ mode: "gameover", button: "再試一次", action: "play", level: 1 });
+    });
+
+    test("reaching the goal on the last move still wins", () => {
+      const scene = makeScene();
+      const overlays = listen("gem-overlay");
+      scene.board = plainBoard();
+      scene.movesLeft = 0;
+      scene.goalsLeft = [0];
+      scene.resolveBoard(2);
+      expect(overlays.at(-1)).toMatchObject({ mode: "level", result: { note: "最後一步過關！" } });
+    });
+  });
+
+  describe("ice", () => {
+    const frozenScene = () => {
+      const scene = makeScene();
+      skipAnimations(scene);
+      scene.adventure.unlocked = 5;
+      scene.handleUiAction("play", 5);
+      scene.board = plainBoard();
+      scene.specials = createEmptySpecialBoard();
+      return scene;
+    };
+
+    test("frozen gems refuse to move, explain why and cost nothing", () => {
+      const scene = frozenScene();
+      const states = listen("gem-ui");
+      scene.audio.playInvalid = vi.fn();
+      scene.trySwap({ row: 8, col: 2 }, { row: 9, col: 2 });
+      scene.handleTap({ row: 9, col: 3 });
+      expect(scene.audio.playInvalid).toHaveBeenCalledTimes(2);
+      expect(scene).toMatchObject({ state: "playing", movesLeft: LEVELS[4].moves, selected: undefined });
+      expect(states.at(-1).specialNotice).toContain("冰");
+    });
+
+    test("a blast beside the ice breaks it, leaves the gems and counts toward the goal", () => {
+      const scene = frozenScene();
+      scene.audio.playIce = vi.fn();
+      const [frozenGem] = [scene.board[9][3]];
+      scene.specials[7][3] = SPECIAL_BOMB; // Clears rows 6-8, columns 2-4, right above the ice.
+      let removed: Set<number> | undefined;
+      scene.animateRemoval = (set: Set<number>) => { removed ??= new Set(set); };
+      scene.handleTap({ row: 7, col: 3 });
+      expect(removed!.size).toBe(9);
+      expect(scene.board[9][3]).toBe(frozenGem);
+      expect(scene.ice[9]).toEqual([0, 0, 0, 0, 0, 1, 0, 0]);
+      expect(scene.goalsLeft).toEqual([1]);
+      expect(scene.score).toBe(12 * 12); // Nine gems and three blocks of ice.
+      expect(scene.audio.playIce).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("results", () => {
+    test("a win adds the move bonus, awards stars and unlocks the next level", () => {
+      const scene = makeScene();
+      const overlays = listen("gem-overlay");
+      scene.score = 1700;
+      scene.movesLeft = 5;
+      scene.completeLevel();
+      expect(scene.adventure).toMatchObject({ unlocked: 2, round: undefined });
+      expect(scene.adventure.stars[0]).toBe(2);
+      expect(overlays.at(-1)).toMatchObject({
+        mode: "level", button: "下一關", action: "goal", level: 2, text: "再多 500 分就有第三顆星",
+        result: { score: 2200, stars: 2, newBest: false, note: "剩 5 步，多送你 500 分" }
+      });
+    });
+
+    test("a worse replay keeps the best stars and score, a better one is a record", () => {
+      const scene = makeScene();
+      const overlays = listen("gem-overlay");
+      const finish = (score: number) => {
+        scene.handleUiAction("play", 1);
+        scene.score = score;
+        scene.movesLeft = 0;
+        scene.completeLevel();
+        return overlays.at(-1);
+      };
+      finish(2300);
+      expect(finish(1800).result).toMatchObject({ stars: 1, newBest: false });
+      expect(scene.adventure.stars[0]).toBe(2);
+      expect(scene.adventure.scores[0]).toBe(2300);
+      expect(finish(2800)).toMatchObject({ text: "三顆星，太厲害了！", result: { stars: 3, newBest: true } });
+      expect(scene.adventure.unlocked).toBe(2);
+    });
+
+    test("the last level returns to the map instead of a level that does not exist", () => {
+      const scene = makeScene();
+      const overlays = listen("gem-overlay");
+      scene.adventure.unlocked = 20;
+      scene.handleUiAction("play", 20);
+      scene.score = 9000;
+      scene.completeLevel();
+      expect(overlays.at(-1)).toMatchObject({ button: "回地圖", action: "map", text: "全部過關了，太厲害了！" });
+      expect(scene.adventure.unlocked).toBe(20);
+    });
+
+    test("a loss says exactly what is missing and offers the same level", () => {
+      const scene = makeScene();
+      const overlays = listen("gem-overlay");
+      scene.adventure.unlocked = 8;
+      scene.handleUiAction("play", 8);
+      scene.goalsLeft = [3, 0];
+      scene.gameOver();
+      expect(overlays.at(-1)).toMatchObject({ title: "差一點！", text: "步數用完了，只差 3 顆紅寶石", action: "play", level: 8 });
+      scene.handleUiAction("play", 8);
+      expect(scene).toMatchObject({ state: "playing", level: 8, score: 0, movesLeft: LEVELS[7].moves });
+      scene.goalsLeft = [18, 6];
+      scene.gameOver();
+      expect(overlays.at(-1)).toMatchObject({ title: "再試試看", text: "步數用完了，還差 18 顆紅寶石、6 塊冰" });
+    });
   });
 
   describe("saved progress", () => {
@@ -136,95 +315,69 @@ describe("match-3 state transitions", () => {
     const reopen = () => {
       const scene = makeScene();
       scene.state = "menu";
-      let overlay: any;
-      window.addEventListener("gem-overlay", event => { overlay = (event as CustomEvent).detail; });
+      const overlays = listen("gem-overlay");
       scene.showMenu();
-      return { scene, overlay };
+      return { scene, overlay: overlays.at(-1) };
     };
 
     test("a round interrupted mid-level continues exactly where it stopped", () => {
       const scene = makeScene();
-      scene.totalScore = 5000;
-      scene.bestScore = 5200;
-      scene.resetLevel(4, true);
-      scene.levelScore = 700;
-      scene.totalScore = 5700;
-      scene.timeLeft = 60;
+      scene.adventure.unlocked = 8;
+      scene.handleUiAction("play", 8);
+      scene.score = 700;
+      scene.movesLeft = 11;
+      scene.goalsLeft = [9, 4];
       scene.shufflePlayerBoard();
       scene.pauseGame(true);
 
       const { scene: next, overlay } = reopen();
-      expect(overlay).toMatchObject({ mode: "menu", button: "繼續第 4 關", canContinue: true, canRestart: true });
-      next.handleUiAction("continue");
+      expect(overlay).toMatchObject({ mode: "menu", button: "繼續第 8 關", action: "continue", level: 8 });
+      next.handleUiAction(overlay.action, overlay.level);
       expect(next).toMatchObject({
-        state: "playing", level: 4, levelScore: 700, totalScore: 5700, totalAtLevelStart: 5000,
-        bestAtLevelStart: 5200, timeLeft: 60, shufflesLeft: 2, board: scene.board, specials: scene.specials
+        state: "playing", level: 8, score: 700, movesLeft: 11, goalsLeft: [9, 4], shufflesLeft: 2,
+        board: scene.board, specials: scene.specials, ice: scene.ice
       });
       expect(next.refillQueue.preview()).toEqual(scene.refillQueue.preview());
     });
 
-    test("closing the results screen keeps the next level unlocked", () => {
+    test("a paused round can be left for the map and picked up again", () => {
       const scene = makeScene();
-      scene.resetLevel(3, true);
-      scene.levelScore = scene.totalScore = 2000;
+      const overlays = listen("gem-overlay");
+      scene.handleUiAction("play", 1);
+      scene.movesLeft = 9;
+      scene.pauseGame();
+      scene.handleUiAction("map");
+      expect(scene.state).toBe("menu");
+      expect(overlays.at(-1)).toMatchObject({ mode: "map", button: "繼續第 1 關", action: "continue" });
+      scene.handleUiAction("continue");
+      expect(scene).toMatchObject({ state: "playing", movesLeft: 9 });
+    });
+
+    test("closing the results screen keeps the stars and the next level", () => {
+      const scene = makeScene();
+      scene.score = 2700;
       scene.completeLevel();
       const { scene: next, overlay } = reopen();
-      expect(overlay.button).toBe("繼續第 4 關");
-      next.handleUiAction("continue");
-      expect(next).toMatchObject({ level: 4, levelScore: 0, totalScore: 2000 });
+      expect(overlay).toMatchObject({ button: "繼續冒險", action: "map", unlocked: 2 });
+      expect(next.adventure.stars[0]).toBe(3);
     });
 
-    test("closing after time runs out retries the same level from its start", () => {
+    test("a lost round is not offered again", () => {
       const scene = makeScene();
-      scene.totalScore = 3000;
-      scene.resetLevel(5, true);
-      scene.levelScore = 400;
-      scene.totalScore = 3400;
+      scene.handleUiAction("play", 1);
       scene.gameOver();
-      const { scene: next } = reopen();
-      next.handleUiAction("continue");
-      expect(next).toMatchObject({ level: 5, levelScore: 0, totalScore: 3000 });
-    });
-
-    test("a first visit and a restarted run both offer a fresh start", () => {
-      expect(reopen().overlay).toMatchObject({ button: "開始遊戲", canContinue: false, canRestart: false });
-      const scene = makeScene();
-      scene.resetLevel(6, true);
-      scene.handleUiAction("restart");
-      expect(reopen().overlay).toMatchObject({ button: "開始遊戲", canContinue: false });
+      expect(reopen().overlay).toMatchObject({ button: "開始冒險", action: "goal", level: 1 });
     });
   });
 
-  test.each([["paused", "pauseGame"], ["over", "gameOver"]])("going home from a %s round offers to continue it", (_name, end) => {
-    const store = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value)
-    });
+  test.each(["home", "map", "goal"])("%s is ignored while a round is running", (action) => {
     const scene = makeScene();
-    scene.totalScore = 3000;
-    scene.resetLevel(5, true);
-    scene.timeLeft = 80;
-    scene[end]();
-    let overlay: any;
-    window.addEventListener("gem-overlay", event => { overlay = (event as CustomEvent).detail; });
-    scene.handleUiAction("home");
-    expect(scene.state).toBe("menu");
-    expect(overlay).toMatchObject({ mode: "menu", button: "繼續第 5 關" });
-    advance(scene, 5000);
-    expect(scene.timeLeft).toBe(80);
-    scene.handleUiAction("continue");
-    expect(scene).toMatchObject({ state: "playing", level: 5, totalScore: 3000, timeLeft: end === "pauseGame" ? 80 : 134 });
-  });
-
-  test("going home is ignored while a round is running", () => {
-    const scene = makeScene();
-    scene.handleUiAction("home");
+    scene.handleUiAction(action);
     expect(scene.state).toBe("playing");
   });
 
   test("swapping two bombs clears a big square, scores once and announces it", () => {
     const scene = makeScene();
-    scene.audio.playSwap = () => {};
     scene.animateSwap = (_a: any, _b: any, done: () => void) => done();
     scene.fireBlast = vi.fn();
     scene.animateRemoval = vi.fn();
@@ -239,17 +392,6 @@ describe("match-3 state transitions", () => {
     expect(state).toMatchObject({ gained: 25 * 12, swapNotice: "大爆炸！" });
     expect(scene.fireBlast).toHaveBeenCalledWith({ row: 4, col: 4 }, 2);
     expect(scene.animateRemoval.mock.calls[0][0].size).toBe(25);
-  });
-
-  test("a new round resets the timer instead of carrying the previous fraction", () => {
-    const scene = makeScene();
-    scene.startTimer();
-    advance(scene, 900);
-    scene.resetLevel(1, true);
-    advance(scene, 100);
-    expect(scene.timeLeft).toBe(150);
-    advance(scene, 900);
-    expect(scene.timeLeft).toBe(149);
   });
 
   test.each([SPECIAL_ROW, SPECIAL_COLUMN, SPECIAL_BOMB])("a lone tappable gem (%i) prevents automatic shuffling", (special) => {
@@ -301,24 +443,6 @@ describe("match-3 state transitions", () => {
     };
     const gem = scene.createGem({ row: 0, col: 0 }, 0);
     expect(gem.list[1].texture.key).toBe(textureKey);
-  });
-
-  test("results retain the highest cascade and recognize records already saved during play", () => {
-    const scene = makeScene();
-    scene.bestScore = 100;
-    scene.resetLevel(1, true);
-    scene.board = Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % 6));
-    scene.board[0].splice(0, 3, 0, 0, 0);
-    scene.animateRemoval = () => {};
-    scene.resolveBoard(3); // 3 gems at x3 = 68 points.
-    scene.resolveBoard(2); // 3 gems at x2 = 52 points.
-    let result: any;
-    window.addEventListener("gem-overlay", event => { result = (event as CustomEvent).detail; });
-    scene.completeLevel();
-    expect(result.summary).toMatchObject({ levelScore: 120, totalScore: 120, highestCombo: 3, newBest: true, bestScore: 120 });
-    scene.resetLevel(2, true);
-    scene.pauseGame();
-    expect(result.summary).toMatchObject({ levelScore: 0, totalScore: 120, highestCombo: 0, newBest: false });
   });
 
   test.each([[4, "橫排"], [5, "同色"]])("a %i-run announces how to use its new special", (length, word) => {

@@ -1,6 +1,5 @@
 import Phaser from "phaser";
 import {
-  BASE_LEVEL_TIME_SECONDS,
   BOARD_COLS,
   BOARD_ROWS,
   EMPTY_GEM,
@@ -12,7 +11,6 @@ import {
   SPECIAL_NONE,
   SPECIAL_ROW,
   SPECIAL_ULTIMATE,
-  targetForLevel,
   ULTIMATE_GEM
 } from "./balance";
 import { GemAudio } from "./audio";
@@ -24,6 +22,8 @@ import {
   areAdjacent,
   cellFromKey,
   cellKey,
+  crackIce,
+  createEmptyIceBoard,
   createEmptySpecialBoard,
   expandRemoval,
   findPlayableHint,
@@ -40,14 +40,17 @@ import {
   type SpecialSwapKind
 } from "./logic";
 import { createGemTextures, gemTextureKey } from "./gemArt";
-import { formatNumber, formatTime } from "./format";
+import { formatNumber } from "./format";
+import { countDownGoals, goalAmount, goalsMet, iceForLevel, LEVELS, MOVE_BONUS, starsForScore } from "./levels";
+import { findBestHint } from "./hint";
 import { GemRefillQueue } from "./refillQueue";
 import { downscaleTile, renderScaleFor } from "./resolution";
-import { isWorthContinuing, loadRun, saveRun, type RoundSave } from "./runSave";
-import type { Board, Cell, GemValue, SkinTier, SpecialBoard, OverlayState } from "./types";
+import { loadAdventure, saveAdventure } from "./adventureSave";
+import type {
+  Adventure, Board, Cell, GemValue, IceBoard, OverlayState, RoundSave, SkinTier, SpecialBoard, UiAction, UiState
+} from "./types";
 
 type PlayState = "menu" | "playing" | "busy" | "paused" | "over";
-type UiAction = "start" | "continue" | "restart" | "retry" | "next" | "pause" | "resume" | "home" | "hint" | "shuffle" | "sound";
 type RenderBoardOptions = { dropIn?: boolean };
 
 const WIDTH = 560;
@@ -60,7 +63,6 @@ const BOARD_PIXEL_WIDTH = BOARD_COLS * GEM_SIZE + (BOARD_COLS - 1) * GAP;
 const BOARD_PIXEL_HEIGHT = BOARD_ROWS * GEM_SIZE + (BOARD_ROWS - 1) * GAP;
 const BOARD_X = (WIDTH - BOARD_PIXEL_WIDTH) / 2;
 const BOARD_Y = 41;
-const SAVE_KEY = "gem-blocks-save-v1";
 const GEM_ATLAS_KEY = "gem-atlas";
 const RENDER_SCALE = typeof window === "undefined" ? 1 : renderScaleFor(window.innerWidth, window.devicePixelRatio, WIDTH);
 // Largest on-board size of an atlas tile, in game units.
@@ -72,6 +74,7 @@ const RING_TEXTURE = "fx-ring";
 const CORONA_SIZE = 120;
 const BOMB_TEXTURE = "bomb-ring";
 const BOMB_SIZE = 64;
+const ICE_TEXTURE = "ice-block";
 // A board-wide chain can fire dozens of specials at once; a few beams already read as a storm.
 const MAX_BLAST_EFFECTS = 12;
 const SWAP_NOTICES: Record<SpecialSwapKind, string> = {
@@ -104,6 +107,7 @@ function coronaTextureKey(horizontal: boolean, phase: number) {
 export class Match3Scene extends Phaser.Scene {
   private board: Board = makeBoard();
   private specials: SpecialBoard = createEmptySpecialBoard();
+  private ice: IceBoard = createEmptyIceBoard();
   private gems = new Map<number, Phaser.GameObjects.Container>();
   private state: PlayState = "menu";
   private pauseWhenSettled = false;
@@ -112,24 +116,19 @@ export class Match3Scene extends Phaser.Scene {
   private dragStart?: { cell: Cell; x: number; y: number; consumed: boolean };
   private pendingSwap: Cell[] = [];
   private level = 1;
-  private totalScore = 0;
-  private levelScore = 0;
-  private highestCombo = 0;
-  private bestAtLevelStart = 0;
-  private totalAtLevelStart = 0;
-  private target = targetForLevel(1);
-  private timeLeft = BASE_LEVEL_TIME_SECONDS;
+  private score = 0;
+  private movesLeft = LEVELS[0].moves;
+  private goalsLeft = LEVELS[0].goals.map((goal) => goal.count);
   private shufflesLeft = SHUFFLES_PER_LEVEL;
-  private timer?: Phaser.Time.TimerEvent;
   private tier: SkinTier = skinTierForLevel(1);
   private boardInputZone?: Phaser.GameObjects.Zone;
   private sparkleTimer?: Phaser.Time.TimerEvent;
-  private bestScore = 0;
-  private bestLevel = 1;
+  private adventure: Adventure = loadAdventure();
   private audio = new GemAudio();
   private refillQueue = new GemRefillQueue();
   private actionHandler = (event: Event) => {
-    this.handleUiAction((event as CustomEvent<UiAction>).detail);
+    const { action, level } = (event as CustomEvent<{ action: UiAction; level?: number }>).detail;
+    this.handleUiAction(action, level);
   };
   private visibilityHandler = () => {
     if (document.hidden) {
@@ -146,7 +145,6 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   create() {
-    this.loadBest();
     this.createGemAtlasFrames();
     this.cameras.main.setBackgroundColor("rgba(0,0,0,0)");
     // The canvas is larger than the game world; zoom so all coordinates stay in game units.
@@ -154,7 +152,7 @@ export class Match3Scene extends Phaser.Scene {
     this.bakeTextures();
     this.add.image(0, 0, BOARD_TEXTURE).setOrigin(0).setDisplaySize(WIDTH, HEIGHT);
     this.createBoardInputZone();
-    this.resetLevel(1, false);
+    this.setUpLevel(this.adventure.unlocked);
     window.addEventListener("gem-action", this.actionHandler);
     document.addEventListener("visibilitychange", this.visibilityHandler);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -162,64 +160,25 @@ export class Match3Scene extends Phaser.Scene {
       document.removeEventListener("visibilitychange", this.visibilityHandler);
       this.input.off("pointermove", this.onPointerMove, this);
       this.input.off("pointerup", this.onBoardPointerUp, this);
-      this.clearTimer();
       this.sparkleTimer?.remove(false);
       this.audio.destroy();
     });
     this.showMenu();
+    this.updateUi();
   }
 
-  private handleUiAction(action: UiAction) {
-    if (action === "sound") {
-      void this.toggleAudio();
-      return;
-    }
-    if (action === "start" || action === "restart") {
-      void this.audio.unlock();
-      this.totalScore = 0;
-      this.resetLevel(1, true);
-      this.audio.playLevelStart();
-      return;
-    }
-    if (action === "continue") {
-      const run = loadRun();
-      void this.audio.unlock();
-      this.totalScore = run?.totalAtLevelStart ?? 0;
-      this.resetLevel(run?.level ?? 1, true, run?.round);
-      this.audio.playLevelStart();
-      return;
-    }
-    if (action === "retry") {
-      void this.audio.unlock();
-      this.totalScore = this.totalAtLevelStart;
-      this.resetLevel(this.level, true);
-      this.audio.playLevelStart();
-      return;
-    }
-    if (action === "next") {
-      void this.audio.unlock();
-      this.resetLevel(this.level + 1, true);
-      this.audio.playLevelStart();
-      return;
-    }
-    if (action === "pause") {
-      this.pauseGame();
-      return;
-    }
-    if (action === "resume") {
-      this.resumeGame();
-      return;
-    }
-    if (action === "home") {
-      this.goHome();
-      return;
-    }
-    if (action === "hint") {
-      this.showHint();
-      return;
-    }
-    if (action === "shuffle") {
-      this.shufflePlayerBoard();
+  private handleUiAction(action: UiAction, level = this.level) {
+    switch (action) {
+      case "sound": return void this.toggleAudio();
+      case "home": return this.leaveRound(() => this.showMenu());
+      case "map": return this.leaveRound(() => this.showMap());
+      case "goal": return this.leaveRound(() => this.showGoal(level));
+      case "play": return this.playLevel(level);
+      case "continue": return this.playLevel(this.adventure.round?.level ?? level, this.adventure.round);
+      case "pause": return this.pauseGame();
+      case "resume": return this.resumeGame();
+      case "hint": return this.showHint();
+      case "shuffle": return this.shufflePlayerBoard();
     }
   }
 
@@ -231,55 +190,56 @@ export class Match3Scene extends Phaser.Scene {
     this.updateUi();
   }
 
-  private resetLevel(level: number, startPlaying: boolean, saved?: RoundSave) {
+  private get rules() {
+    return LEVELS[this.level - 1];
+  }
+
+  private setUpLevel(level: number, saved?: RoundSave) {
     this.level = level;
-    this.totalAtLevelStart = this.totalScore;
-    this.levelScore = saved?.levelScore ?? 0;
-    this.totalScore += this.levelScore;
-    this.highestCombo = saved?.highestCombo ?? 0;
-    this.bestAtLevelStart = saved?.bestAtLevelStart ?? this.bestScore;
-    this.target = targetForLevel(level);
-    this.timeLeft = saved?.timeLeft ?? Math.max(75, BASE_LEVEL_TIME_SECONDS - Math.floor((level - 1) * 4));
+    this.score = saved?.score ?? 0;
+    this.movesLeft = saved?.movesLeft ?? this.rules.moves;
+    this.goalsLeft = saved?.goalsLeft ?? this.rules.goals.map((goal) => goal.count);
     this.shufflesLeft = saved?.shufflesLeft ?? SHUFFLES_PER_LEVEL;
     this.tier = skinTierForLevel(level);
     createGemTextures(this, this.tier);
-    this.board = saved?.board ?? makeBoard();
+    this.ice = saved?.ice ?? iceForLevel(this.rules);
+    this.board = saved?.board ?? makeBoard(Math.random, this.ice);
     this.specials = saved?.specials ?? createEmptySpecialBoard();
     this.refillQueue = new GemRefillQueue(Math.random, 6, saved?.nextGems);
-    this.selected = undefined;
-    this.clearSelection();
     this.pendingSwap = [];
     this.pauseWhenSettled = false;
-    this.clearTimer();
     this.renderBoard();
-    this.state = startPlaying ? "playing" : "menu";
-    this.updateUi();
+  }
 
-    if (startPlaying) {
-      this.startTimer();
-      this.startSparkles();
-      this.audio.startMusic();
-      this.hideOverlay();
-      this.saveProgress();
+  private playLevel(level: number, saved?: RoundSave) {
+    if (level < 1 || level > this.adventure.unlocked || this.state === "busy") {
+      return;
     }
+    void this.audio.unlock();
+    this.setUpLevel(level, saved);
+    this.state = "playing";
+    this.updateUi();
+    this.startSparkles();
+    this.audio.startMusic();
+    this.audio.playLevelStart();
+    this.hideOverlay();
+    this.saveProgress();
   }
 
   /** Call only while the board is settled, so a restored round is always playable. */
   private saveProgress() {
-    saveRun({
+    this.adventure.round = {
       level: this.level,
-      totalAtLevelStart: this.totalAtLevelStart,
-      round: {
-        levelScore: this.levelScore,
-        highestCombo: this.highestCombo,
-        bestAtLevelStart: this.bestAtLevelStart,
-        timeLeft: this.timeLeft,
-        shufflesLeft: this.shufflesLeft,
-        board: this.board,
-        specials: this.specials,
-        nextGems: this.refillQueue.preview()
-      }
-    });
+      movesLeft: this.movesLeft,
+      goalsLeft: this.goalsLeft,
+      score: this.score,
+      shufflesLeft: this.shufflesLeft,
+      board: this.board,
+      specials: this.specials,
+      ice: this.ice,
+      nextGems: this.refillQueue.preview()
+    };
+    saveAdventure(this.adventure);
   }
 
   private createGemAtlasFrames() {
@@ -311,6 +271,7 @@ export class Match3Scene extends Phaser.Scene {
     this.bakeTexture(BOARD_TEXTURE, WIDTH, HEIGHT, (graphics) => this.drawBoardFrame(graphics));
     this.bakeTexture(DISC_TEXTURE, 64, 64, (graphics) => graphics.fillStyle(0xffffff, 1).fillCircle(32, 32, 31));
     this.bakeTexture(RING_TEXTURE, 128, 128, (graphics) => graphics.lineStyle(8, 0xffffff, 1).strokeCircle(64, 64, 58));
+    this.bakeTexture(ICE_TEXTURE, GEM_SIZE, GEM_SIZE, (graphics) => this.drawIce(graphics));
     this.bakeTexture(BOMB_TEXTURE, BOMB_SIZE, BOMB_SIZE, (graphics) => this.drawBombRing(graphics));
     [true, false].forEach((horizontal) => [0, 1].forEach((phase) => {
       this.bakeTexture(coronaTextureKey(horizontal, phase), CORONA_SIZE, CORONA_SIZE, (graphics) => {
@@ -376,6 +337,16 @@ export class Match3Scene extends Phaser.Scene {
     }
   }
 
+  private drawIce(graphics: Phaser.GameObjects.Graphics) {
+    const size = GEM_SIZE;
+    graphics.fillStyle(0x9fe3ff, 0.46).fillRoundedRect(1, 1, size - 2, size - 2, 12);
+    graphics.fillStyle(0xffffff, 0.4);
+    graphics.fillPoints([{ x: 7, y: 24 }, { x: 24, y: 7 }, { x: 34, y: 7 }, { x: 7, y: 34 }] as Phaser.Geom.Point[], true);
+    graphics.fillPoints([{ x: 34, y: 49 }, { x: 49, y: 34 }, { x: 49, y: 39 }, { x: 39, y: 49 }] as Phaser.Geom.Point[], true);
+    graphics.lineStyle(3.5, 0xffffff, 0.95).strokeRoundedRect(2.5, 2.5, size - 5, size - 5, 11);
+    graphics.lineStyle(1.5, 0x3f8fd0, 0.9).strokeRoundedRect(0.75, 0.75, size - 1.5, size - 1.5, 13);
+  }
+
   private createBoardInputZone() {
     const width = BOARD_PIXEL_WIDTH + BOARD_PAD * 2;
     const height = BOARD_PIXEL_HEIGHT + BOARD_PAD * 2;
@@ -432,6 +403,11 @@ export class Match3Scene extends Phaser.Scene {
     gem.setDisplaySize(displaySize, displaySize);
     container.add([halo, gem]);
     this.addSpecialBadge(container, gem, this.specials[cell.row][cell.col], value);
+    if (this.ice[cell.row][cell.col]) {
+      const block = this.add.image(0, 0, ICE_TEXTURE).setDisplaySize(GEM_SIZE, GEM_SIZE);
+      container.add(block);
+      container.setData("ice", block);
+    }
 
     if (options.dropIn) {
       container.y = p.y - (GEM_SIZE + GAP) * (1.1 + cell.row * 0.16);
@@ -700,6 +676,12 @@ export class Match3Scene extends Phaser.Scene {
     if (this.state !== "playing") {
       return;
     }
+    if (this.isFrozen(cell)) {
+      this.selected = undefined;
+      this.clearSelection();
+      this.refuseFrozen([cell]);
+      return;
+    }
     const tappedSpecial = this.specials[cell.row][cell.col];
     if (!this.selected && isTapSpecial(tappedSpecial)) {
       this.detonateSpecial(cell);
@@ -762,6 +744,11 @@ export class Match3Scene extends Phaser.Scene {
     if (this.state !== "playing" || !this.isValidCell(a) || !this.isValidCell(b) || !areAdjacent(a, b)) {
       return;
     }
+    const frozen = [a, b].filter((cell) => this.isFrozen(cell));
+    if (frozen.length > 0) {
+      this.refuseFrozen(frozen);
+      return;
+    }
     this.state = "busy";
     this.pendingSwap = [a, b];
     this.clearHint();
@@ -773,10 +760,12 @@ export class Match3Scene extends Phaser.Scene {
       this.swapGemContainers(a, b);
       const swap = specialSwap(this.board, this.specials, a, b);
       if (swap) {
+        this.movesLeft -= 1;
         this.resolveSpecialSwap(swap, a, b);
         return;
       }
       if (anyMatch(this.board)) {
+        this.movesLeft -= 1;
         this.resolveBoard(1);
         return;
       }
@@ -792,6 +781,24 @@ export class Match3Scene extends Phaser.Scene {
         });
       });
     });
+  }
+
+  private isFrozen(cell: Cell) {
+    return this.ice[cell.row][cell.col] === 1;
+  }
+
+  /** Frozen gems cannot move: rattle the ice so the player sees why nothing happened. */
+  private refuseFrozen(cells: Cell[]) {
+    this.audio.playInvalid();
+    cells.forEach((cell) => {
+      const gem = this.gems.get(cellKey(cell));
+      if (!gem) return;
+      const { x } = this.cellToWorld(cell);
+      this.tweens.killTweensOf(gem);
+      gem.setX(x).setScale(1);
+      this.tweens.add({ targets: gem, x: x + 4, yoyo: true, repeat: 2, duration: 45, onComplete: () => gem.setX(x) });
+    });
+    this.updateUi({ specialNotice: "冰住了！在旁邊消除就會碎" });
   }
 
   private animateSwap(a: Cell, b: Cell, onComplete: () => void) {
@@ -835,17 +842,12 @@ export class Match3Scene extends Phaser.Scene {
     const targetValue = aIsUltimate && bIsUltimate ? ULTIMATE_GEM : this.board[target.row][target.col];
     const removeSet = swap.remove;
     this.specials = swap.specials;
+    const struck = new Set(removeSet);
+    this.scoreClear(removeSet, new Set(), 1, { swapNotice: SWAP_NOTICES[swap.kind] });
     const fxPlan = removalFxPlan(removeSet.size, 2);
-    const gained = scoreForRemoval(removeSet.size, 1);
-
-    this.levelScore += gained;
-    this.totalScore += gained;
-    this.highestCombo = Math.max(this.highestCombo, 1);
-    this.updateBest(false);
-    this.updateUi({ combo: 1, gained, swapNotice: SWAP_NOTICES[swap.kind] });
     this.audio.playBlast();
     if (aIsUltimate || bIsUltimate) {
-      this.animateColorLightning(source, removeSet, targetValue);
+      this.animateColorLightning(source, struck, targetValue);
     } else if (swap.kind === "bigBomb") {
       this.fireBlast(b, 2);
     } else {
@@ -855,6 +857,52 @@ export class Match3Scene extends Phaser.Scene {
     this.time.delayedCall(110, () => {
       this.animateRemoval(removeSet, fxPlan, 2, () => this.settleAfterRemoval(removeSet, 2));
     });
+  }
+
+  /** Breaks ice, then scores one clear and counts down the goals. Leaves only the gems to take away in `remove`. */
+  private scoreClear(
+    remove: Set<number>, created: Set<number>, combo: number, notices: Pick<UiState, "specialNotice" | "swapNotice">
+  ) {
+    const cracked = crackIce(this.ice, remove, created);
+    const gems = [...remove, ...created].map((key) => {
+      const { row, col } = cellFromKey(key);
+      return this.board[row][col];
+    });
+    const gained = scoreForRemoval(gems.length + cracked.size, combo);
+    this.score += gained;
+    this.goalsLeft = countDownGoals(this.rules.goals, this.goalsLeft, { gems, ice: cracked.size, score: this.score });
+    if (cracked.size > 0) {
+      this.audio.playIce();
+      cracked.forEach((key) => this.shatterIce(key));
+    }
+    this.updateUi({ combo, gained, ...notices });
+  }
+
+  private shatterIce(key: number) {
+    const gem = this.gems.get(key);
+    const block = gem?.getData("ice") as Phaser.GameObjects.Image | undefined;
+    if (!gem || !block) {
+      return;
+    }
+    gem.setData("ice", undefined);
+    block.destroy();
+    const { x, y } = this.cellToWorld(cellFromKey(key));
+    this.expandRing(x, y, 14, 40, 0xc9f0ff, 0.95, 87, 320, "Cubic.easeOut");
+    for (let index = 0; index < 6; index += 1) {
+      const angle = (Math.PI / 3) * index + Phaser.Math.FloatBetween(-0.3, 0.3);
+      const shard = this.add.triangle(x, y, 0, -9, 7, 7, -6, 5, index % 2 ? 0xffffff : 0xa8e4ff, 0.95).setDepth(88);
+      this.tweens.add({
+        targets: shard,
+        x: x + Math.cos(angle) * 44,
+        y: y + Math.sin(angle) * 34 + 26,
+        angle: Phaser.Math.Between(-220, 220),
+        alpha: 0,
+        scale: 0.4,
+        duration: 440,
+        ease: "Quad.easeOut",
+        onComplete: () => shard.destroy()
+      });
+    }
   }
 
   private animateColorLightning(source: Cell, removeSet: Set<number>, value: GemValue) {
@@ -887,21 +935,25 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   private findPlayableHint(): Cell[] | null {
-    return findPlayableHint(this.board, this.specials);
+    return findPlayableHint(this.board, this.specials, this.ice);
   }
 
   private resolveBoard(combo: number) {
     const runs = findRuns(this.board);
     if (runs.length === 0) {
       this.pendingSwap = [];
-      if (!this.findPlayableHint()) {
-        shuffleBoard(this.board, this.specials);
-        this.audio.playShuffle();
-        this.renderBoard({ dropIn: true });
-      }
-      if (this.levelScore >= this.target) {
+      if (goalsMet(this.goalsLeft)) {
         this.completeLevel();
         return;
+      }
+      if (this.movesLeft <= 0) {
+        this.gameOver();
+        return;
+      }
+      if (!this.findPlayableHint()) {
+        shuffleBoard(this.board, this.specials, Math.random, this.ice);
+        this.audio.playShuffle();
+        this.renderBoard({ dropIn: true });
       }
       this.returnToPlay();
       return;
@@ -909,12 +961,6 @@ export class Match3Scene extends Phaser.Scene {
 
     const plan = planMatches(runs, combo === 1 ? this.pendingSwap : []);
     const removeSet = expandRemoval(plan.matched, plan.creationKeys, this.specials);
-    const fxPlan = removalFxPlan(removeSet.size, combo);
-    const gained = scoreForRemoval(removeSet.size + plan.creations.length, combo);
-    this.levelScore += gained;
-    this.totalScore += gained;
-    this.highestCombo = Math.max(this.highestCombo, combo);
-    this.updateBest(false);
     const specialNotice = plan.creations.some(({ special }) => special === SPECIAL_ULTIMATE)
       ? "星鑽！跟旁邊交換，同色全清"
       : plan.creations.some(({ special }) => special === SPECIAL_BOMB)
@@ -924,7 +970,8 @@ export class Match3Scene extends Phaser.Scene {
           : plan.creations.some(({ special }) => special === SPECIAL_COLUMN)
             ? "閃電！點一下清掉整個直排"
             : undefined;
-    this.updateUi({ combo, gained, specialNotice });
+    this.scoreClear(removeSet, plan.creationKeys, combo, { specialNotice });
+    const fxPlan = removalFxPlan(removeSet.size, combo);
 
     if ([...plan.matched].some((key) => {
       const { row, col } = cellFromKey(key);
@@ -1016,7 +1063,7 @@ export class Match3Scene extends Phaser.Scene {
       this.specials[cell.row][cell.col] = SPECIAL_NONE;
     });
 
-    const gravityPlan = applyGravityWithPlan(this.board, this.specials, () => this.refillQueue.next());
+    const gravityPlan = applyGravityWithPlan(this.board, this.specials, () => this.refillQueue.next(), this.ice);
     this.updateUi();
     this.animateGravity(gravityPlan, () => {
       this.time.delayedCall(80, () => this.resolveBoard(nextCombo));
@@ -1090,16 +1137,12 @@ export class Match3Scene extends Phaser.Scene {
       return;
     }
     this.state = "busy";
+    this.movesLeft -= 1;
     this.clearHint();
     const removeSet = expandRemoval(new Set([cellKey(cell)]), new Set(), this.specials);
     this.audio.playBlast();
+    this.scoreClear(removeSet, new Set(), 1, {});
     const fxPlan = removalFxPlan(removeSet.size, 2);
-    const gained = scoreForRemoval(removeSet.size, 1);
-    this.levelScore += gained;
-    this.totalScore += gained;
-    this.highestCombo = Math.max(this.highestCombo, 1);
-    this.updateBest(false);
-    this.updateUi({ combo: 1, gained });
     this.fireSpecials(removeSet);
     this.animateRemoval(removeSet, fxPlan, 2, () => {
       this.settleAfterRemoval(removeSet, 2);
@@ -1112,7 +1155,7 @@ export class Match3Scene extends Phaser.Scene {
     }
     this.audio.playHint();
     this.clearHint();
-    const hint = this.findPlayableHint();
+    const hint = findBestHint({ board: this.board, specials: this.specials, ice: this.ice }, this.rules.goals, this.goalsLeft);
     if (!hint) {
       return;
     }
@@ -1152,7 +1195,7 @@ export class Match3Scene extends Phaser.Scene {
       return;
     }
     this.shufflesLeft -= 1;
-    shuffleBoard(this.board, this.specials);
+    shuffleBoard(this.board, this.specials, Math.random, this.ice);
     this.audio.playShuffle();
     this.renderBoard({ dropIn: true });
     this.saveProgress();
@@ -1186,15 +1229,15 @@ export class Match3Scene extends Phaser.Scene {
     this.state = "paused";
     this.pauseWhenSettled = false;
     this.dragStart = undefined;
-    if (this.timer) this.timer.paused = true;
     this.saveProgress();
     this.audio.stopMusic();
     if (!silent) this.audio.playSelect();
     this.dispatchOverlay({
       mode: "pause",
       title: "休息一下",
-      text: `時間停在 ${formatTime(this.timeLeft)}，準備好再繼續。`,
-      button: "繼續玩"
+      text: `還有 ${this.movesLeft} 步，準備好再繼續。`,
+      button: "繼續玩",
+      action: "resume"
     });
     this.updateUi();
   }
@@ -1205,7 +1248,6 @@ export class Match3Scene extends Phaser.Scene {
     }
     this.state = "playing";
     this.hideOverlay();
-    this.startTimer();
     void this.audio.unlock();
     this.audio.startMusic();
     this.audio.playLevelStart();
@@ -1214,87 +1256,115 @@ export class Match3Scene extends Phaser.Scene {
 
   private completeLevel() {
     this.state = "over";
-    this.clearTimer();
     this.audio.stopMusic();
     this.audio.playLevelClear();
-    this.updateBest(true);
-    saveRun({ level: this.level + 1, totalAtLevelStart: this.totalScore });
+    const bonus = this.movesLeft * MOVE_BONUS;
+    this.score += bonus;
+    const { level, adventure, score } = this;
+    const stars = starsForScore(this.rules, score);
+    const previous = adventure.scores[level - 1];
+    const isLast = level === LEVELS.length;
+    adventure.stars[level - 1] = Math.max(stars, adventure.stars[level - 1]);
+    adventure.scores[level - 1] = Math.max(score, previous);
+    adventure.unlocked = Math.max(adventure.unlocked, Math.min(LEVELS.length, level + 1));
+    adventure.round = undefined;
+    saveAdventure(adventure);
     this.dispatchOverlay({
       mode: "level",
       title: "過關！",
-      text: `第 ${this.level + 1} 關目標 ${formatNumber(targetForLevel(this.level + 1))} 分`,
-      button: "下一關"
+      text: stars < 3
+        ? `再多 ${formatNumber(this.rules.stars[stars] - score)} 分就有第${stars === 1 ? "二" : "三"}顆星`
+        : isLast ? "全部過關了，太厲害了！" : "三顆星，太厲害了！",
+      button: isLast ? "回地圖" : "下一關",
+      action: isLast ? "map" : "goal",
+      actionLevel: isLast ? level : level + 1,
+      result: {
+        score,
+        stars,
+        newBest: previous > 0 && score > previous,
+        note: bonus > 0 ? `剩 ${this.movesLeft} 步，多送你 ${formatNumber(bonus)} 分` : "最後一步過關！"
+      }
     });
     this.updateUi();
   }
 
   private gameOver() {
     this.state = "over";
-    this.clearTimer();
     this.audio.stopMusic();
     this.audio.playGameOver();
-    this.updateBest(true);
-    saveRun({ level: this.level, totalAtLevelStart: this.totalAtLevelStart });
+    this.adventure.round = undefined;
+    saveAdventure(this.adventure);
+    const { goals } = this.rules;
+    const missing = goals
+      .map((goal, index) => ({ goal, left: this.goalsLeft[index] }))
+      .filter(({ left }) => left > 0);
+    const done = goals.reduce((sum, goal, index) => sum + 1 - this.goalsLeft[index] / goal.count, 0) / goals.length;
+    const isClose = done >= 0.7;
     this.dispatchOverlay({
       mode: "gameover",
-      title: this.levelScore >= this.target * 0.7 ? "差一點！" : "時間到！",
-      text: `再 ${formatNumber(this.target - this.levelScore)} 分就過第 ${this.level} 關`,
+      title: isClose ? "差一點！" : "再試試看",
+      text: `步數用完了，${isClose ? "只" : "還"}差 ${missing.map(({ goal, left }) => goalAmount(goal, left)).join("、")}`,
       button: "再試一次",
-      canRestart: this.level > 1
+      action: "play",
+      goals: this.goalProgress()
     });
     this.updateUi();
   }
 
-  /** Leaves a paused or finished round; its progress is already saved, so the menu offers to continue it. */
-  private goHome() {
-    if (this.state !== "paused" && this.state !== "over") {
+  /** Paused and finished rounds are already saved, so the player may walk away from them. */
+  private leaveRound(show: () => void) {
+    if (this.state === "playing" || this.state === "busy") {
       return;
     }
     this.state = "menu";
-    this.clearTimer();
-    this.audio.playSelect();
-    this.showMenu();
-  }
-
-  private showMenu() {
-    const run = loadRun();
-    const canContinue = isWorthContinuing(run);
-    this.dispatchOverlay({
-      mode: "menu",
-      title: "寶石方塊",
-      text: "滑動寶石，三顆排成一線就消除",
-      button: canContinue ? `繼續第 ${run.level} 關` : "開始遊戲",
-      canContinue,
-      canRestart: canContinue
-    });
+    show();
     this.updateUi();
   }
 
-  private startTimer() {
-    // Resume the same event so repeated pauses cannot discard partial seconds.
-    if (this.timer) {
-      this.timer.paused = false;
-      return;
-    }
-    this.timer = this.time.addEvent({
-      delay: 1000,
-      loop: true,
-      callback: () => {
-        if (this.state !== "playing") {
-          return;
-        }
-        this.timeLeft -= 1;
-        this.updateUi();
-        if (this.timeLeft <= 0) {
-          this.gameOver();
-        }
-      }
+  private showMenu() {
+    const { round, unlocked, stars } = this.adventure;
+    const isNew = unlocked === 1 && stars[0] === 0;
+    this.dispatchOverlay({
+      mode: "menu",
+      title: "寶石方塊",
+      text: "",
+      button: round ? `繼續第 ${round.level} 關` : isNew ? "開始冒險" : "繼續冒險",
+      action: round ? "continue" : isNew ? "goal" : "map",
+      actionLevel: round?.level ?? unlocked
     });
   }
 
-  private clearTimer() {
-    this.timer?.remove(false);
-    this.timer = undefined;
+  private showMap() {
+    const { round, unlocked } = this.adventure;
+    this.dispatchOverlay({
+      mode: "map",
+      title: "城堡花園",
+      text: "",
+      button: round ? `繼續第 ${round.level} 關` : `玩第 ${unlocked} 關`,
+      action: round ? "continue" : "goal",
+      actionLevel: round?.level ?? unlocked
+    });
+  }
+
+  private showGoal(level: number) {
+    if (level < 1 || level > this.adventure.unlocked) {
+      return;
+    }
+    this.audio.playSelect();
+    const { moves, goals } = LEVELS[level - 1];
+    this.dispatchOverlay({
+      mode: "goal",
+      title: `第 ${level} 關`,
+      text: `用 ${moves} 步完成${goals.length === 1 ? "這件事" : `這${goals.length === 2 ? "兩" : "三"}件事`}`,
+      button: "出發",
+      action: "play",
+      actionLevel: level,
+      goals: goals.map((goal) => ({ goal, left: goal.count }))
+    });
+  }
+
+  private goalProgress() {
+    return this.rules.goals.map((goal, index) => ({ goal, left: this.goalsLeft[index] }));
   }
 
   private startSparkles() {
@@ -1436,64 +1506,31 @@ export class Match3Scene extends Phaser.Scene {
     this.expandRing(p.x, p.y, 10, 45, color, 0.9, 82, 360, "Cubic.easeOut");
   }
 
-  private updateUi(extra: { combo?: number; gained?: number; specialNotice?: string; swapNotice?: string } = {}) {
-    window.dispatchEvent(
-      new CustomEvent("gem-ui", {
-        detail: {
-          level: this.level,
-          totalScore: this.totalScore,
-          levelScore: this.levelScore,
-          target: this.target,
-          timeLeft: this.timeLeft,
-          shufflesLeft: this.shufflesLeft,
-          bestScore: this.bestScore,
-          bestLevel: this.bestLevel,
-          audioEnabled: this.audio.enabled,
-          state: this.state,
-          progress: Math.min(1, this.levelScore / this.target),
-          ...extra
-        }
-      })
-    );
+  private updateUi(extra: Pick<UiState, "combo" | "gained" | "specialNotice" | "swapNotice"> = {}) {
+    const detail: UiState = {
+      level: this.level,
+      movesLeft: this.movesLeft,
+      goals: this.goalProgress(),
+      score: this.score,
+      starScores: this.rules.stars,
+      shufflesLeft: this.shufflesLeft,
+      audioEnabled: this.audio.enabled,
+      state: this.state,
+      ...extra
+    };
+    window.dispatchEvent(new CustomEvent("gem-ui", { detail }));
   }
 
-  private dispatchOverlay(detail: OverlayState) {
-    const summary = detail.mode === "menu" ? undefined : {
-      levelScore: this.levelScore,
-      totalScore: this.totalScore,
-      highestCombo: this.highestCombo,
-      bestScore: this.bestScore,
-      bestLevel: this.bestLevel,
-      newBest: this.totalScore > this.bestAtLevelStart
-    };
-    window.dispatchEvent(new CustomEvent("gem-overlay", { detail: { ...detail, summary } }));
+  private dispatchOverlay(
+    { actionLevel = this.level, ...overlay }: Omit<OverlayState, "level" | "unlocked" | "stars"> & { actionLevel?: number }
+  ) {
+    const { unlocked, stars } = this.adventure;
+    const detail: OverlayState = { ...overlay, level: actionLevel, unlocked, stars };
+    window.dispatchEvent(new CustomEvent("gem-overlay", { detail }));
   }
 
   private hideOverlay() {
     window.dispatchEvent(new CustomEvent("gem-overlay-hide"));
-  }
-
-  private loadBest() {
-    try {
-      const parsed = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") as { bestScore?: number; bestLevel?: number };
-      this.bestScore = Number(parsed.bestScore ?? 0);
-      this.bestLevel = Number(parsed.bestLevel ?? 1);
-    } catch {
-      this.bestScore = 0;
-      this.bestLevel = 1;
-    }
-  }
-
-  private updateBest(includeLevel: boolean) {
-    this.bestScore = Math.max(this.bestScore, this.totalScore);
-    if (includeLevel) {
-      this.bestLevel = Math.max(this.bestLevel, this.level);
-    }
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ bestScore: this.bestScore, bestLevel: this.bestLevel }));
-    } catch {
-      // Local storage can be unavailable in private contexts; gameplay continues without persistence.
-    }
   }
 
   private cellToWorld(cell: Cell) {

@@ -11,7 +11,7 @@ import {
   SPECIAL_ULTIMATE,
   ULTIMATE_GEM
 } from "./balance";
-import type { Board, Cell, GemValue, MatchPlan, MatchRun, SkinTier, SpecialBoard, SpecialValue } from "./types";
+import type { Board, Cell, GemValue, IceBoard, MatchPlan, MatchRun, SkinTier, SpecialBoard, SpecialValue } from "./types";
 
 type RandomFn = () => number;
 
@@ -46,6 +46,10 @@ export function createEmptySpecialBoard(): SpecialBoard {
   return Array.from({ length: BOARD_ROWS }, () =>
     Array.from({ length: BOARD_COLS }, () => SPECIAL_NONE as SpecialValue)
   );
+}
+
+export function createEmptyIceBoard(): IceBoard {
+  return Array.from({ length: BOARD_ROWS }, () => Array.from({ length: BOARD_COLS }, () => 0 as const));
 }
 
 export function skinTierForLevel(level: number): SkinTier {
@@ -137,16 +141,17 @@ export function swapWouldMatch(board: Board, a: Cell, b: Cell) {
   return anyMatch(copy);
 }
 
-export function findHint(board: Board): [Cell, Cell] | null {
+export function findHint(board: Board, ice?: IceBoard): [Cell, Cell] | null {
+  const canSwap = (a: Cell, b: Cell) => isInside(b) && !ice?.[a.row][a.col] && !ice?.[b.row][b.col];
   for (let row = 0; row < BOARD_ROWS; row += 1) {
     for (let col = 0; col < BOARD_COLS; col += 1) {
       const here = { row, col };
       const right = { row, col: col + 1 };
       const down = { row: row + 1, col };
-      if (isInside(right) && swapWouldMatch(board, here, right)) {
+      if (canSwap(here, right) && swapWouldMatch(board, here, right)) {
         return [here, right];
       }
-      if (isInside(down) && swapWouldMatch(board, here, down)) {
+      if (canSwap(here, down) && swapWouldMatch(board, here, down)) {
         return [here, down];
       }
     }
@@ -174,7 +179,7 @@ function findSpecialPair(board: Board, specials: SpecialBoard): [Cell, Cell] | n
 }
 
 /** A single cell is a tap-to-detonate hint; two cells are a swap hint. */
-export function findPlayableHint(board: Board, specials: SpecialBoard): Cell[] | null {
+export function findPlayableHint(board: Board, specials: SpecialBoard, ice?: IceBoard): Cell[] | null {
   const pair = findSpecialPair(board, specials);
   if (pair) return pair;
   for (let row = 0; row < BOARD_ROWS; row += 1) {
@@ -187,12 +192,12 @@ export function findPlayableHint(board: Board, specials: SpecialBoard): Cell[] |
         const target = [
           { row, col: col + 1 }, { row: row + 1, col },
           { row, col: col - 1 }, { row: row - 1, col }
-        ].find((cell) => isInside(cell) && board[cell.row][cell.col] !== EMPTY_GEM);
+        ].find((cell) => isInside(cell) && board[cell.row][cell.col] !== EMPTY_GEM && !ice?.[cell.row][cell.col]);
         if (target) return [source, target];
       }
     }
   }
-  return findHint(board);
+  return findHint(board, ice);
 }
 
 export function planMatches(runs: MatchRun[], swapCellsForCreation: Cell[] = []): MatchPlan {
@@ -299,6 +304,32 @@ export function expandRemoval(matched: Set<number>, creationKeys: Set<number>, s
   return remove;
 }
 
+/**
+ * Ice takes the hit for its gem: a frozen gem that was hit, or that touches a cleared cell, loses its ice and stays.
+ * Takes frozen gems out of `remove`, clears them from `ice`, and returns the cells whose ice broke.
+ */
+export function crackIce(ice: IceBoard, remove: Set<number>, created: Set<number>): Set<number> {
+  const cracked = new Set<number>();
+  const isFrozen = ({ row, col }: Cell) => ice[row]?.[col] === 1;
+  [...remove, ...created].forEach((key) => {
+    const cell = cellFromKey(key);
+    if (isFrozen(cell)) {
+      cracked.add(key);
+      return;
+    }
+    const { row, col } = cell;
+    [{ row: row - 1, col }, { row: row + 1, col }, { row, col: col - 1 }, { row, col: col + 1 }]
+      .filter(isFrozen)
+      .forEach((neighbor) => cracked.add(cellKey(neighbor)));
+  });
+  cracked.forEach((key) => {
+    const { row, col } = cellFromKey(key);
+    ice[row][col] = 0;
+    remove.delete(key);
+  });
+  return cracked;
+}
+
 export function ultimateSwapRemoval(board: Board, specials: SpecialBoard, a: Cell, b: Cell) {
   const aIsUltimate = specials[a.row][a.col] === SPECIAL_ULTIMATE;
   const bIsUltimate = specials[b.row][b.col] === SPECIAL_ULTIMATE;
@@ -385,7 +416,9 @@ export function applyGravity(board: Board, specials: SpecialBoard, spawn: () => 
   applyGravityWithPlan(board, specials, spawn);
 }
 
-export function applyGravityWithPlan(board: Board, specials: SpecialBoard, spawn: () => GemValue): GravityPlan {
+export function applyGravityWithPlan(
+  board: Board, specials: SpecialBoard, spawn: () => GemValue, ice?: IceBoard
+): GravityPlan {
   const plan: GravityPlan = { moves: [], spawns: [] };
 
   for (let col = 0; col < BOARD_COLS; col += 1) {
@@ -400,6 +433,10 @@ export function applyGravityWithPlan(board: Board, specials: SpecialBoard, spawn
         plan.moves.push({ from: { row, col }, to: { row: writeRow, col } });
         board[row][col] = EMPTY_GEM;
         specials[row][col] = SPECIAL_NONE;
+        if (ice) {
+          ice[writeRow][col] = ice[row][col];
+          ice[row][col] = 0;
+        }
       }
       writeRow -= 1;
     }
@@ -415,7 +452,7 @@ export function applyGravityWithPlan(board: Board, specials: SpecialBoard, spawn
   return plan;
 }
 
-export function makeBoard(random: RandomFn = Math.random): Board {
+export function makeBoard(random: RandomFn = Math.random, ice?: IceBoard): Board {
   let seed = Math.floor(random() * 0x7fffffff) || 0x6d2b79f5;
 
   for (let attempt = 0; attempt < 240; attempt += 1) {
@@ -428,7 +465,7 @@ export function makeBoard(random: RandomFn = Math.random): Board {
       }
     }
 
-    if (!anyMatch(board) && findHint(board)) {
+    if (!anyMatch(board) && findHint(board, ice)) {
       return board;
     }
   }
@@ -436,11 +473,12 @@ export function makeBoard(random: RandomFn = Math.random): Board {
   return forcedMoveBoard();
 }
 
-export function shuffleBoard(board: Board, specials: SpecialBoard, random: RandomFn = Math.random) {
+/** Frozen gems stay where they are; everything else trades places. */
+export function shuffleBoard(board: Board, specials: SpecialBoard, random: RandomFn = Math.random, ice?: IceBoard) {
   const pieces: Array<{ gem: GemValue; special: SpecialValue }> = [];
   for (let row = 0; row < BOARD_ROWS; row += 1) {
     for (let col = 0; col < BOARD_COLS; col += 1) {
-      pieces.push({ gem: board[row][col], special: specials[row][col] });
+      if (!ice?.[row][col]) pieces.push({ gem: board[row][col], special: specials[row][col] });
     }
   }
 
@@ -455,13 +493,13 @@ export function shuffleBoard(board: Board, specials: SpecialBoard, random: Rando
       shuffled[target] = value;
     }
 
-    writePieces(board, specials, shuffled);
-    if (!anyMatch(board) && findPlayableHint(board, specials)) {
+    writePieces(board, specials, shuffled, ice);
+    if (!anyMatch(board) && findPlayableHint(board, specials, ice)) {
       return;
     }
   }
 
-  const replacement = makeBoard(random);
+  const replacement = makeBoard(random, ice);
   for (let row = 0; row < BOARD_ROWS; row += 1) {
     for (let col = 0; col < BOARD_COLS; col += 1) {
       board[row][col] = replacement[row][col];
@@ -517,10 +555,13 @@ function forcedMoveBoard(): Board {
   return board;
 }
 
-function writePieces(board: Board, specials: SpecialBoard, pieces: Array<{ gem: GemValue; special: SpecialValue }>) {
+function writePieces(
+  board: Board, specials: SpecialBoard, pieces: Array<{ gem: GemValue; special: SpecialValue }>, ice?: IceBoard
+) {
   let index = 0;
   for (let row = 0; row < BOARD_ROWS; row += 1) {
     for (let col = 0; col < BOARD_COLS; col += 1) {
+      if (ice?.[row][col]) continue;
       board[row][col] = pieces[index].gem;
       specials[row][col] = pieces[index].special;
       index += 1;

@@ -21,89 +21,68 @@ const output = process.env.PLAYTEST_OUTPUT || 'tmp/game-presentation';
     });
     await page.goto(process.env.PLAYTEST_URL || 'http://127.0.0.1:5173/');
     await page.waitForFunction(() => window.__scene?.gems.size === 80);
+    const mode = () => page.locator('#overlay').getAttribute('data-mode');
+    const act = (action, level) => page.evaluate(([action, level]) => window.__scene.handleUiAction(action, level), [action, level]);
+
+    // A new player goes from the menu to the first goal card, then straight into the level.
     await page.locator('#overlay-button').click();
-    await page.evaluate(() => {
-      window.__scene.totalScore = 9000;
-      window.__scene.levelScore = 480;
-      window.__scene.updateUi();
-    });
-    assert.equal(await page.locator('#ui-score').innerText(), '480', 'HUD must show this level, not accumulated score');
+    assert.equal(await mode(), 'goal');
+    assert.equal(await page.locator('.goal-tile').count(), 1);
+    await page.locator('#overlay-button').click();
+    assert.equal(await page.locator('#ui-moves').innerText(), '20');
+    assert.equal(await page.locator('#ui-goals li').count(), 1);
     await page.screenshot({ path: path.join(output, 'hud.png') });
+
     await page.locator('#pause-btn').click();
-    assert.ok((await page.locator('#overlay-text').innerText()).includes('時間停在'));
-    assert.ok(await page.locator('#home-button').isVisible());
+    assert.ok((await page.locator('#overlay-text').innerText()).includes('還有 20 步'));
     await page.locator('#overlay-button').click();
+
     // Actual four-run resolution produces the instructional notice.
     await page.evaluate(() => {
       const s = window.__scene;
-      s.resetLevel(1, true);
       s.board = Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % 6));
-      s.board[0].fill(0, 0, 4);
+      s.board[0].fill(5, 0, 4);
       s.renderBoard();
       s.state = 'busy';
       s.resolveBoard(1);
     });
     await page.waitForFunction(() => document.querySelector('#buddy-text').textContent.includes('橫排'));
-    await page.screenshot({ path: path.join(output, 'special.png') });
-    await page.waitForFunction(() => window.__scene.state === 'playing');
+    await page.waitForFunction(() => window.__scene.state !== 'busy');
+
+    // Winning shows stars and leads to the next goal; the map shows both levels.
     await page.evaluate(() => {
       const s = window.__scene;
-      s.levelScore = Math.ceil(s.target * 0.9);
-      s.updateUi();
-    });
-    await page.waitForFunction(() => document.querySelector('#buddy-text').textContent.includes('快到了'));
-    await page.evaluate(() => {
-      const s = window.__scene;
-      s.resetLevel(3, true);
-      s.levelScore = s.target;
-      s.totalScore = 12345;
-      s.bestAtLevelStart = 10000;
-      s.highestCombo = 4;
+      s.handleUiAction('pause');
+      s.handleUiAction('play', 1);
+      s.score = 1700;
+      s.movesLeft = 5;
       s.completeLevel();
     });
-    await page.waitForFunction(() => document.querySelector('#summary-level-score').textContent === '1,900');
-    assert.equal(await page.locator('#summary-combo').innerText(), '4');
-    assert.equal(await page.locator('#summary-total').innerText(), '12,345');
-    assert.ok(await page.locator('#new-record').isVisible());
-    assert.ok((await page.locator('#overlay-text').innerText()).includes('第 4 關目標'));
-    await page.screenshot({ path: path.join(output, 'results.png') });
+    await page.waitForFunction(() => document.querySelector('#result-score').textContent === '2,200');
+    assert.equal(await page.locator('#overlay-stars .is-on').count(), 2);
+    await page.screenshot({ path: path.join(output, 'win.png') });
     await page.locator('#overlay-button').click();
-    assert.equal(await page.locator('#ui-level').innerText(), '4');
-    assert.equal(await page.locator('#ui-score').innerText(), '0');
-    // A new overlay cancels any previous count-up; reduced motion settles immediately.
+    assert.equal(await page.locator('#overlay-title').innerText(), '第 2 關');
+    await page.locator('#map-button').click();
+    assert.equal(await page.locator('.map-node:enabled').count(), 2);
+    assert.equal(await page.locator('#map-star-total').innerText(), '2 / 60');
+    await page.screenshot({ path: path.join(output, 'map.png') });
+
+    // Every result action must fit a small phone, with reduced motion settling at once.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 320, height: 568 });
+    await page.evaluate(() => { window.__scene.adventure.unlocked = 20; });
+    await act('play', 20);
     await page.evaluate(() => window.__scene.gameOver());
-    assert.equal(await page.locator('#summary-total').innerText(), '12,345');
-    assert.equal(await page.locator('#new-record').isVisible(), false);
-    const button = await page.locator('#overlay-button').boundingBox();
-    assert.ok(button.y >= 0 && button.y + button.height <= 568, 'Result action must fit small phones');
-    await page.screenshot({ path: path.join(output, 'results-small.png') });
-    const restart = await page.locator('#restart-button').boundingBox();
-    assert.ok(restart.y + restart.height <= 568, 'Restart action must fit small phones');
-    await page.locator('#overlay-button').click();
-    assert.equal(await page.locator('#ui-level').innerText(), '4');
-    await page.evaluate(() => window.__scene.gameOver());
-    await page.locator('#restart-button').click();
-    assert.equal(await page.locator('#ui-level').innerText(), '4', 'Restart must ask before erasing progress');
-    await page.locator('#restart-button').click();
-    assert.equal(await page.locator('#ui-level').innerText(), '1');
-    assert.equal(await page.locator('#ui-score').innerText(), '0');
-    assert.deepEqual(errors, []);
+    assert.equal(await page.locator('.goal-row').count(), 2);
+    const button = await page.locator('#map-button').boundingBox();
+    assert.ok(button.y >= 0 && button.y + button.height <= 568, 'Result actions must fit small phones');
+    await page.screenshot({ path: path.join(output, 'loss-small.png') });
     await page.evaluate(() => window.__scene.updateUi({ swapNotice: '十字閃電！' }));
     await page.waitForTimeout(100);
     assert.ok(await page.locator('#combo-toast').evaluate(e => Number(getComputedStyle(e).opacity) > 0.9),
       'Reduced-motion users must still be able to read the notice');
-    for (const level of [4, 7, 11]) {
-      const artwork = await page.evaluate(level => {
-        const scene = window.__scene;
-        scene.resetLevel(level);
-        return { keys: [...scene.gems.values()].map(gem => gem.list[1].texture.key) };
-      }, level);
-      assert.equal(artwork.keys.length, 80);
-      assert.ok(artwork.keys.every(key => key === 'gem-atlas'), `Level ${level} must retain detailed gems`);
-      await page.screenshot({ path: path.join(output, `tier-${level}.png`) });
-    }
-    console.log('PASS: HUD, pause, special notice, goal state, result animation, unlock, restart, reduced motion and tier artwork.');
+    assert.deepEqual(errors, []);
+    console.log('PASS: goal card, HUD, pause, special notice, win, map, loss on a small phone and reduced motion.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

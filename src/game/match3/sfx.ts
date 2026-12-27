@@ -77,6 +77,20 @@ export function blastSfx(mixer: Mixer, at: number) {
   playNoise(mixer, mixer.sfx, { at, duration: 0.4, gain: 0.17, type: "bandpass", from: 5200, to: 700, q: 0.7 });
 }
 
+/** Ice cracks: one dry snap, then small bright splinters. */
+export function iceSfx(mixer: Mixer, at: number) {
+  playNoise(mixer, mixer.sfx, { at, duration: 0.05, gain: 0.16, type: "highpass", from: 2400 });
+  for (let index = 0; index < 5; index += 1) {
+    playNoise(mixer, mixer.sfx, {
+      at: at + 0.04 + index * 0.03 + Math.random() * 0.015, duration: 0.04, gain: 0.09, type: "bandpass",
+      from: 5200 + Math.random() * 3600, q: 7, pan: Math.random() - 0.5
+    });
+  }
+  run([96, 91, 98], 0.05, (frequency, offset, index) => {
+    playGlass(mixer, mixer.sfx, { frequency, at: at + 0.02 + offset, duration: 0.26, gain: 0.07, pan: (index - 1) * 0.4 });
+  });
+}
+
 export function levelStartSfx(mixer: Mixer, at: number) {
   run([67, 72, 76, 79], 0.085, (frequency, offset) => {
     playPluck(mixer, mixer.sfx, { frequency, at: at + offset, duration: 0.45, gain: 0.13 });

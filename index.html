@@ -13,23 +13,27 @@
     <title>寶石方塊</title>
   </head>
   <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="star-shape" viewBox="0 0 24 24"><path d="M12 2.200l2.900 6.200 6.800.8-5 4.600 1.300 6.700L12 17.200l-6 3.300 1.300-6.700-5-4.600 6.800-.8z" stroke-width="1.900" stroke-linejoin="round"/></symbol>
+    </svg>
     <main id="app" class="game-shell">
       <section id="hud" class="top-hud" aria-label="遊戲狀態">
         <div class="hud-row">
-          <div class="timer-well">
-            <span class="timer-label">剩餘時間</span>
-            <span id="ui-time" class="hud-main-timer">2:30</span>
+          <div id="moves-well" class="moves-well">
+            <span class="moves-label">剩餘步數</span>
+            <span id="ui-moves" class="hud-moves">20</span>
           </div>
           <div class="hud-goal">
-            <h2 class="level-badge">第 <span id="ui-level">1</span> 關</h2>
-            <p class="hud-goal-value"><strong id="ui-score">0</strong><span>/ <span id="ui-target-value">1,300</span> 分</span></p>
+            <h2 class="level-badge">第 <span id="ui-level">1</span> 關目標</h2>
+            <ul id="ui-goals" class="hud-goals"></ul>
           </div>
           <button id="pause-btn" class="icon-button" type="button" aria-label="暫停">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 6v12M15.500 6v12" stroke-width="4.500"/></svg>
           </button>
         </div>
-        <div id="progress-panel">
-          <div class="progress-track" role="progressbar" aria-label="本關得分進度" aria-valuemin="0" aria-valuemax="1300" aria-valuenow="0"><div id="ui-progress"></div></div>
+        <div class="progress-track" role="progressbar" aria-label="星星進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="progress-fill"><div id="ui-progress"></div></div>
+          <div id="ui-stars"></div>
         </div>
       </section>
 
@@ -57,42 +61,48 @@
       <section id="overlay" class="overlay" data-mode="menu">
         <div class="overlay-card">
           <div class="home-scene">
-            <p id="home-best" class="home-best hidden"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500l2.900 6 6.600.8-4.900 4.500 1.300 6.500L12 17.100l-5.900 3.200 1.300-6.500L2.500 9.300l6.600-.8z" fill="#ffc629" stroke-width="2"/></svg>最高 <span id="ui-best">0</span></p>
+            <p id="home-stars" class="home-stars hidden" aria-label="星星總數"><svg class="star is-on" viewBox="0 0 24 24" aria-hidden="true"><use href="#star-shape"/></svg><span id="ui-star-total">0</span></p>
             <button class="icon-button sound-toggle" type="button" aria-label="聲音" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path class="sound-waves" d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="sound-mute" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
             <img class="overlay-logo" src="/assets/gem-blocks-logo.webp" alt="" />
           </div>
+          <div id="overlay-stars" class="overlay-stars hidden" role="img"></div>
           <h1 id="overlay-title">寶石方塊</h1>
           <img id="overlay-face" class="overlay-face" src="/assets/faces/dog.webp" alt="" />
           <div class="overlay-sheet">
-            <section id="overlay-summary" class="round-summary hidden" aria-label="本關統計">
+            <section id="overlay-result" class="round-result hidden" aria-label="本關成績">
               <p id="new-record" class="record-badge hidden">新紀錄！</p>
-              <span class="summary-label">這關拿到</span>
-              <strong id="summary-level-score" class="summary-score">0</strong>
-              <dl class="summary-stats">
-                <div><dt>總分</dt><dd id="summary-total">0</dd></div>
-                <div><dt>最高連鎖</dt><dd id="summary-combo">0</dd></div>
-              </dl>
+              <span class="result-label">這關拿到</span>
+              <strong id="result-score" class="result-score">0</strong>
+              <span id="result-note" class="result-label"></span>
             </section>
-            <p id="overlay-text" class="overlay-text">滑動寶石，三顆排成一線就消除</p>
+            <p id="overlay-text" class="overlay-text"></p>
+            <ul id="overlay-goals" class="overlay-goals hidden"></ul>
+            <p id="overlay-tip" class="overlay-tip hidden">在冰塊旁邊消除寶石，冰就會碎</p>
             <button id="overlay-button" class="button-main" type="button" disabled>載入中…</button>
             <div class="button-row">
               <button id="rules-button" class="button-plain" type="button">怎麼玩</button>
               <button id="overlay-sound" class="button-plain sound-toggle" type="button" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path class="sound-waves" d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="sound-mute" d="M16 9.500l5 5M21 9.500l-5 5"/></svg><span class="sound-label">聲音 開</span></button>
-              <button id="home-button" class="button-plain" type="button">回首頁</button>
+              <button id="replay-button" class="button-plain" type="button">重玩這關</button>
+              <button id="map-button" class="button-plain" type="button">回地圖</button>
             </div>
-            <div class="text-row">
-              <button id="restart-button" class="button-text hidden" type="button">從第 1 關重來</button>
-              <a id="privacy-link" class="button-text" href="./privacy/">隱私權政策</a>
-            </div>
+            <a id="privacy-link" class="button-text" href="./privacy/">隱私權政策</a>
           </div>
         </div>
+        <section id="map-panel" class="map-panel" aria-label="關卡地圖">
+          <header class="map-head">
+            <button id="home-button" class="icon-button" type="button" aria-label="回首頁"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <p class="map-title"><strong>城堡花園</strong><span class="map-total"><svg class="star is-on" viewBox="0 0 24 24" aria-hidden="true"><use href="#star-shape"/></svg><span id="map-star-total">0 / 60</span></span></p>
+          </header>
+          <div id="map-scroll" class="map-scroll" tabindex="-1"></div>
+          <button id="map-play" class="button-main" type="button">玩第 1 關</button>
+        </section>
         <section id="rules-panel" class="rules-panel hidden" role="dialog" aria-modal="true" aria-labelledby="rules-title">
           <div class="rules-card">
             <header class="rules-head">
               <img src="/assets/faces/wizard.webp" alt="" />
               <div>
                 <h2 id="rules-title">怎麼玩</h2>
-                <p>滑動寶石，三顆排成一線就消除。時間內拿到目標分數就過關。</p>
+                <p>滑動寶石，三顆排成一線就消除。在步數內完成目標就過關。</p>
               </div>
             </header>
             <ul class="recipes">
