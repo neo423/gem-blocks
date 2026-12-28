@@ -50,11 +50,12 @@ import { dailyLevel, dailySeed, dayLabel, dayNumber } from "./daily";
 import { currentStreak, loadModes, recordDaily, saveModes } from "./modesSave";
 import { SeededRandom } from "./seededRandom";
 import { findBestHint } from "./hint";
+import { HERO_KEYS, HEROES, isHeroUnlocked, MODE_HEROES, SKILL_CHARGE, skillCells, transformCells } from "./heroes";
 import { GemRefillQueue } from "./refillQueue";
 import { downscaleTile, renderScaleFor } from "./resolution";
 import { loadAdventure, saveAdventure } from "./adventureSave";
 import type {
-  Adventure, Board, Cell, ExtraMode, GameMode, GemValue, IceBoard, OverlayState, RoundSave, SkinTier, SpecialBoard, UiAction, UiState
+  Adventure, Board, Cell, ExtraMode, GameMode, GemValue, HeroKey, IceBoard, OverlayState, RoundSave, SkinTier, SpecialBoard, UiAction, UiState
 } from "./types";
 
 type PlayState = "menu" | "playing" | "busy" | "paused" | "over";
@@ -82,6 +83,7 @@ const CORONA_SIZE = 120;
 const BOMB_TEXTURE = "bomb-ring";
 const BOMB_SIZE = 64;
 const ICE_TEXTURE = "ice-block";
+const HERO_SIZE = 104;
 // A board-wide chain can fire dozens of specials at once; a few beams already read as a storm.
 const MAX_BLAST_EFFECTS = 12;
 const SWAP_NOTICES: Record<SpecialSwapKind, string> = {
@@ -122,6 +124,11 @@ export class Match3Scene extends Phaser.Scene {
   private selectionRing?: Phaser.GameObjects.Arc;
   private dragStart?: { cell: Cell; x: number; y: number; consumed: boolean };
   private pendingSwap: Cell[] = [];
+  private charge = 0;
+  /** The charged hero waits for the player to choose a spot; `aimCell` is where the finger is now. */
+  private aiming = false;
+  private aimCell?: Cell;
+  private aimMarks: Phaser.GameObjects.Rectangle[] = [];
   private gameMode: GameMode = "adventure";
   private level = 1;
   /** The date of the daily puzzle being played, which may be yesterday just after midnight. */
@@ -141,8 +148,11 @@ export class Match3Scene extends Phaser.Scene {
   private audio = new GemAudio();
   private refillQueue = new GemRefillQueue();
   private actionHandler = (event: Event) => {
-    const { action, level, game } = (event as CustomEvent<{ action: UiAction; level?: number; game?: GameMode }>).detail;
-    this.handleUiAction(action, level, game);
+    const { action, level, game, hero } = (event as CustomEvent<{
+      action: UiAction; level?: number; game?: GameMode; hero?: HeroKey
+    }>).detail;
+    if (action === "hero") this.chooseHero(hero);
+    else this.handleUiAction(action, level, game);
   };
   private visibilityHandler = () => {
     if (document.hidden) {
@@ -156,6 +166,7 @@ export class Match3Scene extends Phaser.Scene {
 
   preload() {
     this.load.image("gem-atlas", "/assets/gems/gem-atlas.webp");
+    HERO_KEYS.forEach((hero) => this.load.image(`face-${hero}`, `/assets/faces/${hero}.webp`));
   }
 
   create() {
@@ -216,6 +227,7 @@ export class Match3Scene extends Phaser.Scene {
       case "resume": return this.resumeGame();
       case "hint": return this.showHint();
       case "shuffle": return this.shufflePlayerBoard();
+      case "skill": return this.useSkill();
     }
   }
 
@@ -238,6 +250,19 @@ export class Match3Scene extends Phaser.Scene {
   /** Adventure levels and daily puzzles have goals and limited moves; the other modes have neither. */
   private get hasGoals() {
     return this.rules.goals.length > 0;
+  }
+
+  private get hero(): HeroKey {
+    return this.gameMode === "adventure" ? this.adventure.hero : MODE_HEROES[this.gameMode];
+  }
+
+  private chooseHero(hero?: HeroKey) {
+    if (this.state !== "menu" || !isHeroUnlocked(hero, this.adventure.unlocked)) {
+      return;
+    }
+    this.adventure.hero = hero;
+    saveAdventure(this.adventure);
+    this.audio.playSelect();
   }
 
   private spendMove() {
@@ -289,8 +314,10 @@ export class Match3Scene extends Phaser.Scene {
     this.board = saved?.board ?? makeBoard(this.random, this.ice);
     this.specials = saved?.specials ?? createEmptySpecialBoard();
     this.refillQueue = new GemRefillQueue(this.random, 6, saved?.nextGems);
+    this.charge = saved?.charge ?? 0;
     this.pendingSwap = [];
     this.pauseWhenSettled = false;
+    this.stopAiming();
     this.renderBoard();
   }
 
@@ -326,6 +353,7 @@ export class Match3Scene extends Phaser.Scene {
       specials: this.specials,
       ice: this.ice,
       nextGems: this.refillQueue.preview(),
+      charge: this.charge,
       ...(this.gameMode === "rush" && { timeLeft: this.timeLeft }),
       ...(this.dice && { day: this.day, dice: this.dice.state })
     });
@@ -361,6 +389,7 @@ export class Match3Scene extends Phaser.Scene {
     this.bakeTexture(DISC_TEXTURE, 64, 64, (graphics) => graphics.fillStyle(0xffffff, 1).fillCircle(32, 32, 31));
     this.bakeTexture(RING_TEXTURE, 128, 128, (graphics) => graphics.lineStyle(8, 0xffffff, 1).strokeCircle(64, 64, 58));
     this.bakeTexture(ICE_TEXTURE, GEM_SIZE, GEM_SIZE, (graphics) => this.drawIce(graphics));
+    HERO_KEYS.forEach((hero) => this.bakeHero(hero));
     this.bakeTexture(BOMB_TEXTURE, BOMB_SIZE, BOMB_SIZE, (graphics) => this.drawBombRing(graphics));
     [true, false].forEach((horizontal) => [0, 1].forEach((phase) => {
       this.bakeTexture(coronaTextureKey(horizontal, phase), CORONA_SIZE, CORONA_SIZE, (graphics) => {
@@ -379,6 +408,31 @@ export class Match3Scene extends Phaser.Scene {
     draw(graphics);
     graphics.generateTexture(key, Math.round(width * RENDER_SCALE), Math.round(height * RENDER_SCALE));
     graphics.destroy();
+  }
+
+  /** The hero's portrait as a round, ink-outlined badge. */
+  private bakeHero(hero: HeroKey) {
+    const key = `hero-${hero}`;
+    if (this.textures.exists(key) || !this.textures.exists(`face-${hero}`)) {
+      return;
+    }
+    const size = Math.round(HERO_SIZE * RENDER_SCALE);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext("2d")!;
+    const circle = (radius: number) => {
+      context.beginPath();
+      context.arc(size / 2, size / 2, radius, 0, Math.PI * 2);
+    };
+    [["#341a5c", 0.5], ["#ffc629", 0.46], ["#341a5c", 0.41]].forEach(([color, radius]) => {
+      context.fillStyle = color as string;
+      circle(size * (radius as number));
+      context.fill();
+    });
+    circle(size * 0.39);
+    context.clip();
+    context.drawImage(this.textures.get(`face-${hero}`).getSourceImage() as HTMLImageElement, size * 0.1, size * 0.1, size * 0.8, size * 0.8);
+    this.textures.addCanvas(key, canvas);
   }
 
   private addDisc(x: number, y: number, radius: number, color: number, alpha: number) {
@@ -724,11 +778,19 @@ export class Match3Scene extends Phaser.Scene {
     const cell = this.pointerToCell(pointer);
     if (this.state === "playing" && cell) {
       void this.audio.unlock();
+      if (this.aiming) {
+        this.aimAt(cell);
+        return;
+      }
       this.dragStart = { cell, x: pointer.worldX, y: pointer.worldY, consumed: false };
     }
   }
 
   private onPointerMove(pointer: Phaser.Input.Pointer) {
+    if (this.aimCell) {
+      this.aimAt(this.pointerToCell(pointer) ?? undefined);
+      return;
+    }
     if (this.state !== "playing" || !this.dragStart || this.dragStart.consumed) {
       return;
     }
@@ -752,6 +814,12 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   private onBoardPointerUp(pointer: Phaser.Input.Pointer) {
+    if (this.aiming) {
+      const target = this.aimCell;
+      this.aimAt();
+      if (target) this.castSkill(target);
+      return;
+    }
     if (!this.dragStart || this.dragStart.consumed) {
       this.dragStart = undefined;
       return;
@@ -827,6 +895,183 @@ export class Match3Scene extends Phaser.Scene {
     this.tweens.killTweensOf(this.selectionRing);
     this.selectionRing.destroy();
     this.selectionRing = undefined;
+  }
+
+  /** The hero button: fires at once, or lets the player choose a spot first. Pressing it again cancels. */
+  private useSkill() {
+    if (this.state !== "playing") {
+      return;
+    }
+    this.selected = undefined;
+    this.clearSelection();
+    this.clearHint();
+    if (this.charge < SKILL_CHARGE) {
+      this.audio.playSelect();
+      this.updateUi({ specialNotice: `再消 ${SKILL_CHARGE - this.charge} 顆，就能找我幫忙` });
+      return;
+    }
+    if (!HEROES[this.hero].aim) {
+      this.castSkill();
+      return;
+    }
+    this.aiming = !this.aiming;
+    this.audio.playSelect();
+    this.updateUi();
+  }
+
+  private stopAiming() {
+    this.aiming = false;
+    this.aimAt();
+  }
+
+  /** Marks what the skill would hit from here; without a cell, clears the marks. */
+  private aimAt(cell?: Cell) {
+    if (cell && this.aimCell && cellKey(cell) === cellKey(this.aimCell)) {
+      return;
+    }
+    this.aimCell = cell;
+    this.aimMarks.forEach((mark) => mark.destroy());
+    this.aimMarks = (cell && this.skillTargets(cell) || []).map((target) => {
+      const { x, y } = this.cellToWorld(target);
+      return this.add.rectangle(x, y, GEM_SIZE + 2, GEM_SIZE + 2, 0xffc629, 0.34).setStrokeStyle(4, 0xffffff, 0.95).setDepth(81);
+    });
+  }
+
+  private skillTargets(aim?: Cell) {
+    return skillCells(
+      this.hero, { board: this.board, specials: this.specials, ice: this.ice },
+      { goals: this.rules.goals, left: this.goalsLeft }, this.random, aim
+    );
+  }
+
+  /** Skills never cost a move, and the gems they take away do not charge the next one. */
+  private castSkill(aim?: Cell) {
+    const { hero } = this;
+    const cells = this.skillTargets(aim);
+    if (!cells) {
+      this.audio.playInvalid();
+      this.updateUi({ specialNotice: "這裡不行，換一顆試試" });
+      return;
+    }
+    this.state = "busy";
+    this.charge = 0;
+    this.stopAiming();
+    this.audio.playSkill(hero);
+    this.updateUi({ swapNotice: HEROES[hero].shout });
+    this.animateSkill(hero, cells, () => {
+      if (hero === "dog" || hero === "dragon") {
+        this.clearCells(cells);
+        return;
+      }
+      transformCells(hero, { board: this.board, specials: this.specials, ice: this.ice }, cells, aim);
+      this.audio.playSpecialCreated();
+      cells.forEach((cell) => this.redrawGem(cell, 0xffffff));
+      this.time.delayedCall(300, () => {
+        if (hero === "penguin") {
+          this.returnToPlay();
+          return;
+        }
+        this.pendingSwap = [cells[0]];
+        this.resolveBoard(1);
+      });
+    });
+  }
+
+  private clearCells(cells: Cell[]) {
+    const removeSet = expandRemoval(new Set(cells.map(cellKey)), new Set(), this.specials);
+    if ([...removeSet].some((key) => this.specials[cellFromKey(key).row][cellFromKey(key).col] !== SPECIAL_NONE)) {
+      this.audio.playBlast();
+    }
+    this.scoreClear(removeSet, new Set(), 1, {}, false);
+    this.fireSpecials(removeSet);
+    this.animateRemoval(removeSet, removalFxPlan(removeSet.size, 2), 2, () => this.settleAfterRemoval(removeSet, 2));
+  }
+
+  private redrawGem(cell: Cell, pulseColor: number) {
+    const key = cellKey(cell);
+    const existingGem = this.gems.get(key);
+    if (existingGem) {
+      this.destroyGemContainer(existingGem);
+    }
+    this.gems.delete(key);
+    this.createGem(cell, this.board[cell.row][cell.col]);
+    this.pulseCell(cell, pulseColor);
+  }
+
+  /** The hero comes onto the board and does the deed; `onHit` runs when the gems should react. */
+  private animateSkill(hero: HeroKey, cells: Cell[], onHit: () => void) {
+    const spots = cells.map((cell) => this.cellToWorld(cell));
+    const face = this.add.image(WIDTH / 2, HEIGHT + HERO_SIZE, `hero-${hero}`).setDisplaySize(HERO_SIZE, HERO_SIZE).setDepth(95);
+    const scale = face.scaleX;
+    const leave = () => this.tweens.add({
+      targets: face, y: face.y - 40, alpha: 0, scale: scale * 1.3, duration: 220, ease: "Cubic.easeIn", onComplete: () => face.destroy()
+    });
+
+    if (hero === "dragon") {
+      const { y } = spots[0];
+      face.setPosition(-HERO_SIZE, y);
+      this.time.delayedCall(220, onHit);
+      this.tweens.add({
+        targets: face, x: WIDTH + HERO_SIZE, duration: 620, ease: "Sine.easeInOut",
+        onUpdate: () => this.addFlame(face.x - HERO_SIZE * 0.3, y),
+        onComplete: () => face.destroy()
+      });
+      return;
+    }
+    if (hero === "dog") {
+      face.setPosition(-HERO_SIZE, spots[0].y);
+      const hop = (index: number) => {
+        if (index === spots.length) {
+          onHit();
+          leave();
+          return;
+        }
+        this.tweens.add({
+          targets: face, x: spots[index].x, y: spots[index].y, duration: index === 0 ? 170 : 95, ease: "Sine.easeInOut",
+          onComplete: () => {
+            this.expandRing(spots[index].x, spots[index].y, 12, 40, 0xffc629, 0.95, 90, 260, "Cubic.easeOut");
+            hop(index + 1);
+          }
+        });
+      };
+      hop(0);
+      return;
+    }
+    // The wizard and the penguin rise from below and throw something at every cell.
+    const from = { x: WIDTH / 2, y: BOARD_Y + BOARD_PIXEL_HEIGHT - HERO_SIZE * 0.4 };
+    this.tweens.add({ targets: face, y: from.y, duration: 240, ease: "Back.Out" });
+    spots.forEach((spot, index) => {
+      const shot = hero === "wizard"
+        ? this.add.star(from.x, from.y - 40, 5, 6, 15, 0xffe36e, 1)
+        : this.add.image(from.x, from.y - 40, BOMB_TEXTURE).setDisplaySize(44, 44);
+      shot.setDepth(94).setAlpha(0);
+      const top = Math.min(from.y, spot.y) - 120;
+      const lift = shot.y;
+      this.tweens.addCounter({
+        from: 0, to: 1, delay: 200 + index * 60, duration: 330, ease: "Sine.easeIn",
+        onUpdate: (tween) => {
+          const t = tween.getValue() ?? 1;
+          shot.setAlpha(1).setAngle(t * 300).setPosition(
+            Phaser.Math.Linear(from.x, spot.x, t),
+            (1 - t) ** 2 * lift + 2 * (1 - t) * t * top + t ** 2 * spot.y
+          );
+        },
+        onComplete: () => shot.destroy()
+      });
+    });
+    this.time.delayedCall(530 + (spots.length - 1) * 60, () => {
+      onHit();
+      leave();
+    });
+  }
+
+  private addFlame(x: number, y: number) {
+    const color = Phaser.Utils.Array.GetRandom([0xff5a1f, 0xff9a1f, 0xffd84a]);
+    const flame = this.addDisc(x + Phaser.Math.Between(-8, 8), y + Phaser.Math.Between(-16, 16), Phaser.Math.Between(13, 24), color, 0.9).setDepth(93);
+    this.tweens.add({
+      targets: flame, y: flame.y - Phaser.Math.Between(16, 44), displayWidth: 4, displayHeight: 4, alpha: 0,
+      duration: Phaser.Math.Between(260, 460), ease: "Sine.easeOut", onComplete: () => flame.destroy()
+    });
   }
 
   private trySwap(a: Cell, b: Cell) {
@@ -953,13 +1198,14 @@ export class Match3Scene extends Phaser.Scene {
    * Call while `specials` still holds the gems that caused the clear. Leaves only the gems to take away in `remove`.
    */
   private scoreClear(
-    remove: Set<number>, created: Set<number>, combo: number, notices: Pick<UiState, "specialNotice" | "swapNotice">
+    remove: Set<number>, created: Set<number>, combo: number, notices: Pick<UiState, "specialNotice" | "swapNotice">, charges = true
   ) {
     const cracked = crackIce(this.ice, remove, created);
     const gems = [...remove, ...created].map((key) => {
       const { row, col } = cellFromKey(key);
       return this.board[row][col];
     });
+    if (charges) this.addCharge(gems.length);
     const gained = scoreForRemoval(gems.length + cracked.size, combo);
     this.score += gained;
     this.goalsLeft = countDownGoals(this.rules.goals, this.goalsLeft, { gems, ice: cracked.size, score: this.score });
@@ -969,6 +1215,14 @@ export class Match3Scene extends Phaser.Scene {
     }
     const timeBonus = this.addTime([...remove, ...created]);
     this.updateUi({ combo, gained, ...notices, ...(timeBonus > 0 && { timeBonus }) });
+  }
+
+  private addCharge(gems: number) {
+    if (this.charge === SKILL_CHARGE) {
+      return;
+    }
+    this.charge = Math.min(SKILL_CHARGE, this.charge + gems);
+    if (this.charge === SKILL_CHARGE) this.audio.playSkillReady();
   }
 
   private addTime(clearedKeys: number[]) {
@@ -1096,15 +1350,7 @@ export class Match3Scene extends Phaser.Scene {
       if (creation.special === SPECIAL_ULTIMATE) {
         this.board[creation.row][creation.col] = ULTIMATE_GEM;
       }
-      const key = cellKey(creation);
-      const existingGem = this.gems.get(key);
-      if (existingGem) {
-        this.destroyGemContainer(existingGem);
-      }
-      this.gems.delete(key);
-      this.createGem(creation, this.board[creation.row][creation.col]);
-      const pulseColor = creation.special === SPECIAL_ULTIMATE ? 0xffffff : 0x8ff7ff;
-      this.pulseCell(creation, pulseColor);
+      this.redrawGem(creation, creation.special === SPECIAL_ULTIMATE ? 0xffffff : 0x8ff7ff);
     });
 
     this.animateRemoval(removeSet, fxPlan, combo, () => {
@@ -1263,6 +1509,7 @@ export class Match3Scene extends Phaser.Scene {
     }
     this.audio.playHint();
     this.clearHint();
+    this.stopAiming();
     const hint = findBestHint({ board: this.board, specials: this.specials, ice: this.ice }, this.rules.goals, this.goalsLeft);
     if (!hint) {
       return;
@@ -1302,6 +1549,7 @@ export class Match3Scene extends Phaser.Scene {
     if (this.state !== "playing" || this.shufflesLeft <= 0) {
       return;
     }
+    this.stopAiming();
     if (this.gameMode !== "relax") this.shufflesLeft -= 1;
     shuffleBoard(this.board, this.specials, this.random, this.ice);
     this.audio.playShuffle();
@@ -1341,6 +1589,7 @@ export class Match3Scene extends Phaser.Scene {
     this.state = "paused";
     this.pauseWhenSettled = false;
     this.dragStart = undefined;
+    this.stopAiming();
     this.saveProgress();
     this.audio.stopMusic();
     if (!silent) this.audio.playSelect();
@@ -1381,15 +1630,20 @@ export class Match3Scene extends Phaser.Scene {
     const stars = starsForScore(this.rules, score);
     const previous = adventure.scores[level - 1];
     const isLast = level === LEVELS.length;
+    const isNewLevel = !isLast && level === adventure.unlocked;
     adventure.stars[level - 1] = Math.max(stars, adventure.stars[level - 1]);
     adventure.scores[level - 1] = Math.max(score, previous);
     adventure.unlocked = Math.max(adventure.unlocked, Math.min(LEVELS.length, level + 1));
     adventure.round = undefined;
+    const newHero = isNewLevel ? HERO_KEYS.find((hero) => HEROES[hero].minLevel === adventure.unlocked) : undefined;
+    // Bring the new friend along at once, so the player gets to see what they do.
+    if (newHero) adventure.hero = newHero;
     saveAdventure(adventure);
     this.dispatchOverlay({
       mode: "level",
       title: "過關！",
       text: stars === 3 && isLast ? "全部過關了，太厲害了！" : this.starAdvice(stars),
+      tip: newHero && `新夥伴${HEROES[newHero].name}加入了！${HEROES[newHero].about}`,
       button: isLast ? "回地圖" : "下一關",
       action: isLast ? "map" : "goal",
       actionLevel: isLast ? level : level + 1,
@@ -1440,6 +1694,7 @@ export class Match3Scene extends Phaser.Scene {
   private finishRush() {
     this.state = "over";
     this.dragStart = undefined;
+    this.stopAiming();
     this.selected = undefined;
     this.clearSelection();
     this.clearHint();
@@ -1720,6 +1975,9 @@ export class Match3Scene extends Phaser.Scene {
       score: this.score,
       starScores: this.rules.stars,
       shufflesLeft: this.shufflesLeft,
+      hero: this.hero,
+      charge: this.charge / SKILL_CHARGE,
+      aiming: this.aiming,
       audioEnabled: this.audio.enabled,
       state: this.state,
       ...extra
@@ -1728,11 +1986,14 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   private dispatchOverlay(
-    { actionLevel = this.level, ...overlay }: Omit<OverlayState, "game" | "level" | "unlocked" | "stars">
+    { actionLevel = this.level, ...overlay }: Omit<OverlayState, "game" | "level" | "unlocked" | "stars" | "hero">
       & { game?: GameMode; actionLevel?: number }
   ) {
-    const { unlocked, stars } = this.adventure;
-    const detail: OverlayState = { game: this.gameMode, ...overlay, level: actionLevel, unlocked, stars };
+    const { unlocked, stars, hero } = this.adventure;
+    const game = overlay.game ?? this.gameMode;
+    const detail: OverlayState = {
+      ...overlay, game, level: actionLevel, unlocked, stars, hero: game === "adventure" ? hero : MODE_HEROES[game]
+    };
     window.dispatchEvent(new CustomEvent("gem-overlay", { detail }));
   }
 

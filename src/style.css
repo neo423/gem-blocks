@@ -515,34 +515,76 @@ canvas {
 }
 
 .buddy {
+  --charge: 0%;
   display: flex;
   min-width: 0;
   height: 72px;
   flex: 1;
   align-items: center;
   gap: 9px;
-  padding: 5px 9px 5px 6px;
+  padding: 4px 9px 4px 5px;
   border: var(--outline);
   border-radius: 21px;
+  color: inherit;
   background: var(--paper);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The ring around the face fills up with every cleared gem. */
+.buddy-charge {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, var(--ink) 82%, transparent 83%),
+    conic-gradient(#f08a00 var(--charge), #d9ccf2 0);
 }
 
 .buddy img {
-  width: 54px;
-  height: 54px;
-  flex: none;
-  border: var(--outline);
-  border-radius: 15px;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
 }
 
-.buddy p {
+.buddy-text {
+  min-width: 0;
+  flex: 1;
   font-size: 15px;
   line-height: 1.35;
   text-wrap: balance;
 }
 
+.buddy.is-pressed {
+  transform: translateY(2px);
+}
+
+/* These lines are short enough to break only at punctuation. */
+.buddy.is-ready .buddy-text {
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.buddy.is-ready {
+  background: var(--gold);
+  font-weight: 900;
+  animation: buddy-ready 1.1s ease-in-out infinite;
+}
+
+@keyframes buddy-ready {
+  50% { box-shadow: 0 0 0 6px rgba(255, 198, 41, 0.5); }
+}
+
+.board-frame.is-aiming canvas {
+  filter: drop-shadow(0 0 9px var(--gold)) drop-shadow(0 0 3px #fff);
+}
+
 /* The timed game's tips are short enough to break only at punctuation. */
-[data-game="rush"] .buddy p {
+[data-game="rush"] .buddy-text {
   overflow-wrap: anywhere;
   word-break: keep-all;
 }
@@ -787,6 +829,60 @@ canvas {
 
 .goal-tile span:last-child {
   font-size: 15px;
+}
+
+.hero-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.hero-choice {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0 5px;
+  border: 3px solid transparent;
+  border-radius: 17px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hero-choice img {
+  width: 50px;
+  height: 50px;
+  border: var(--outline);
+  border-radius: 50%;
+}
+
+.hero-choice[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--gold);
+  font-weight: 900;
+}
+
+.hero-choice:disabled {
+  color: #5b4585;
+  cursor: default;
+}
+
+.hero-choice:disabled img {
+  filter: grayscale(1) opacity(0.45);
+}
+
+.hero-about {
+  margin-top: 6px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.hero-about strong {
+  font-weight: 900;
 }
 
 .overlay[data-mode="gameover"] .overlay-goals {
@@ -1086,8 +1182,21 @@ canvas {
   align-items: flex-start;
   justify-content: center;
   margin-bottom: -26px;
-  background: url("/assets/gem-blocks-start-screen.webp")
-    center top min(0px, var(--logo-top) + var(--logo) * 0.625 - var(--scene) * 0.645) / 100% auto no-repeat;
+  overflow: hidden;
+  container-type: size;
+}
+
+/* On very tall screens the artwork first shows more sky, then grows, so it always reaches the sheet. */
+.overlay[data-mode="menu"] .home-scene::before {
+  --art: max(100cqw, 100cqh * 941 / 1672);
+  position: absolute;
+  z-index: -1;
+  top: max(min(0px, var(--logo-top) + var(--logo) * 0.625 - var(--scene) * 0.645), 100cqh - var(--art) * 1672 / 941);
+  left: calc(50% - var(--art) / 2);
+  width: var(--art);
+  aspect-ratio: 941 / 1672;
+  background: url("/assets/gem-blocks-start-screen.webp") center / 100% 100%;
+  content: "";
 }
 
 .home-scene .icon-button,
@@ -1429,9 +1538,14 @@ canvas {
     height: 23px;
   }
 
+  .buddy-charge {
+    width: 50px;
+    height: 50px;
+  }
+
   .buddy img {
-    width: 46px;
-    height: 46px;
+    width: 36px;
+    height: 36px;
   }
 
   #overlay-title,
@@ -1448,6 +1562,16 @@ canvas {
   .overlay-sheet {
     gap: 9px;
     padding: 46px 16px 16px;
+  }
+
+  /* The picker already shows the chosen friend. */
+  .overlay[data-mode="goal"]:has(.hero-picker:not(.hidden)) .overlay-face {
+    display: none;
+  }
+
+  .overlay[data-mode="goal"]:has(.hero-picker:not(.hidden)) .overlay-sheet {
+    margin-top: 8px;
+    padding-top: 14px;
   }
 
   .result-score {
@@ -1565,6 +1689,15 @@ canvas {
     font-size: 11px;
   }
 
+  .hero-choice {
+    font-size: 12px;
+  }
+
+  .hero-choice img {
+    width: 44px;
+    height: 44px;
+  }
+
   .hud-goals.is-crowded {
     gap: 5px;
   }
@@ -1613,7 +1746,7 @@ canvas {
     width: 84px;
   }
 
-  .buddy p {
+  .buddy-text {
     font-size: 13px;
   }
 
@@ -1622,10 +1755,14 @@ canvas {
     padding-right: 6px;
   }
 
+  .buddy-charge {
+    width: 44px;
+    height: 44px;
+  }
+
   .buddy img {
-    width: 38px;
-    height: 38px;
-    border-radius: 11px;
+    width: 32px;
+    height: 32px;
   }
 }
 

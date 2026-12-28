@@ -43,6 +43,8 @@ export type SkinTier = {
 
 /** 冒險, 限時衝分, 每日一題 and 悠閒玩. */
 export type GameMode = "adventure" | "rush" | "daily" | "relax";
+/** Who helps the player, each with a skill charged by clearing gems. */
+export type HeroKey = "dog" | "dragon" | "wizard" | "penguin";
 export type ExtraMode = Exclude<GameMode, "adventure">;
 
 /** A level in progress, captured only while the board is settled. */
@@ -56,6 +58,8 @@ export type RoundSave = {
   specials: SpecialBoard;
   ice: IceBoard;
   nextGems: GemValue[];
+  /** Gems cleared toward the next hero skill. */
+  charge?: number;
   /** Seconds left, in the timed game only. */
   timeLeft?: number;
   /** Which day's puzzle this is and where its random stream stands, in the daily puzzle only. */
@@ -75,6 +79,7 @@ export type ModeRecords = {
 /** Everything the player keeps. `stars` and `scores` hold the best result of each level. */
 export type Adventure = {
   unlocked: number;
+  hero: HeroKey;
   stars: number[];
   scores: number[];
   round?: RoundSave;
@@ -82,7 +87,7 @@ export type Adventure = {
 
 export type UiAction =
   | "home" | "map" | "open" | "goal" | "play" | "continue"
-  | "pause" | "resume" | "hint" | "shuffle" | "sound";
+  | "pause" | "resume" | "hint" | "shuffle" | "sound" | "skill" | "hero";
 
 export type GoalProgress = { goal: LevelGoal; left: number };
 
@@ -100,6 +105,11 @@ export type UiState = {
   score: number;
   starScores: number[];
   shufflesLeft: number;
+  hero: HeroKey;
+  /** How full the skill is, from 0 to 1. */
+  charge: number;
+  /** The player is choosing where the skill goes. */
+  aiming: boolean;
   audioEnabled: boolean;
   state: string;
   combo?: number;
@@ -119,6 +129,7 @@ export type OverlayState = {
   action: UiAction;
   level: number;
   unlocked: number;
+  hero: HeroKey;
   stars: number[];
   goals?: GoalProgress[];
   tip?: string;

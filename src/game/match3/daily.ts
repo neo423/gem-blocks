@@ -6,13 +6,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 // One kind of puzzle per weekday; the date picks the colors and the board.
 const PUZZLES: Array<(a: GemValue, b: GemValue, c: GemValue) => Level> = [
-  (a, b) => level(22, [2000, 2500, 3000], [collect(a, 18), collect(b, 18)]),
-  (a) => level(25, [2500, 3100, 3800], [collect(a, 20)], ["##....##", "##....##"]),
-  (a, b, c) => level(20, [1800, 2300, 2900], [collect(a, 18), collect(b, 18), collect(c, 18)]),
-  () => level(24, [2200, 2800, 3500], [reach(1800)], ["#..##..#", "#..##..#"]),
-  () => level(24, [2300, 2900, 3500], [], ["...##...", "..####..", ".######.", "........"]),
-  (a) => level(28, [2800, 3600, 4300], [collect(a, 34)]),
-  (a, b) => level(24, [2300, 2800, 3500], [collect(a, 20), collect(b, 20)], [".##..##.", "........"])
+  (a, b) => level(16, [1600, 2100, 2700], [collect(a, 18), collect(b, 18)]),
+  (a) => level(20, [2100, 2700, 3400], [collect(a, 20)], ["##....##", "##....##"]),
+  (a, b, c) => level(16, [1600, 2100, 2700], [collect(a, 18), collect(b, 18), collect(c, 18)]),
+  () => level(20, [2100, 2800, 3300], [reach(1800)], ["#..##..#", "#..##..#"]),
+  () => level(15, [1400, 1800, 2200], [], ["...##...", "..####..", ".######.", "........"]),
+  (a) => level(22, [2400, 3100, 3800], [collect(a, 34)]),
+  (a, b) => level(18, [1800, 2400, 3000], [collect(a, 20), collect(b, 20)], [".##..##.", "........"])
 ];
 
 /** Days are counted in the player's own calendar, so a new puzzle appears at local midnight. */

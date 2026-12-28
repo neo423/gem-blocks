@@ -1,4 +1,5 @@
 import { BOARD_COLS, BOARD_ROWS, GEM_COLORS, SHUFFLES_PER_LEVEL, SPECIAL_BOMB, ULTIMATE_GEM } from "./balance";
+import { SKILL_CHARGE } from "./heroes";
 import type { Level } from "./levels";
 import type { Board, GemValue, IceBoard, RoundSave, SpecialBoard } from "./types";
 
@@ -28,6 +29,7 @@ export function hasValidBoard(round: RoundSave | undefined): round is RoundSave 
   return !!round
     && isIntegerIn(round.score, 0)
     && isIntegerIn(round.shufflesLeft, 0, SHUFFLES_PER_LEVEL)
+    && isIntegerIn(round.charge ?? 0, 0, SKILL_CHARGE)
     && isGrid(round.board, ULTIMATE_GEM)
     && isGrid(round.specials, SPECIAL_BOMB)
     && isGrid(round.ice, 1)

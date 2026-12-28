@@ -20,7 +20,7 @@ describe("daily puzzle", () => {
       expect(goalsMet(goals.map((goal) => goal.count))).toBe(false);
       const gems = goals.flatMap((goal) => goal.kind === "gem" ? [goal.gem] : []);
       expect(new Set(gems).size).toBe(gems.length);
-      expect(moves).toBeGreaterThanOrEqual(20);
+      expect(moves).toBeGreaterThanOrEqual(15);
       expect([...stars].sort((a, b) => a - b)).toEqual(stars);
     }
   });

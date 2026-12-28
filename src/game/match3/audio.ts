@@ -2,6 +2,7 @@ import type { RemovalFxPlan } from "./fx";
 import { MUSIC_LOOP_STEPS, scheduleMusicStep, STEP_SECONDS } from "./music";
 import * as sfx from "./sfx";
 import { createMixer, MUSIC_LEVEL, type Mixer } from "./synth";
+import type { HeroKey } from "./types";
 
 declare global {
   interface Window {
@@ -171,6 +172,14 @@ export class GemAudio {
 
   playTimeBonus() {
     this.play(sfx.timeBonusSfx);
+  }
+
+  playSkill(hero: HeroKey) {
+    this.play(sfx.HERO_SFX[hero]);
+  }
+
+  playSkillReady() {
+    this.play(sfx.skillReadySfx);
   }
 
   playBlast() {

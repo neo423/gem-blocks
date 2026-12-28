@@ -21,7 +21,7 @@ function makeScene() {
   scene.audio = {
     enabled: false, unlock: async () => {}, startMusic() {}, stopMusic() {},
     playSelect() {}, playLevelStart() {}, playShuffle() {}, playHint() {}, playLevelClear() {}, playGameOver() {},
-    playBlast() {}, playSpecialCreated() {}, playSwap() {}, playInvalid() {}, playClear() {}, playIce() {}
+    playBlast() {}, playSpecialCreated() {}, playSwap() {}, playInvalid() {}, playClear() {}, playIce() {}, playSkill() {}, playSkillReady() {}
   };
   scene.renderBoard = vi.fn();
   scene.startSparkles = vi.fn();

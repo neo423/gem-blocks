@@ -3,8 +3,9 @@ import "./style.css";
 import { MATCH3_GAME_CONFIG } from "./game/match3/Match3Scene";
 import { formatNumber } from "./game/match3/format";
 import { RUSH_BONUS_SECONDS, RUSH_SECONDS } from "./game/match3/balance";
+import { HERO_KEYS, HEROES, isHeroUnlocked } from "./game/match3/heroes";
 import { goalAmount, goalName, goalsMet, goalTask, LEVELS } from "./game/match3/levels";
-import type { ExtraMode, GameMode, GoalProgress, OverlayState, UiAction, UiState } from "./game/match3/types";
+import type { ExtraMode, GameMode, GoalProgress, HeroKey, OverlayState, UiAction, UiState } from "./game/match3/types";
 import { element, goalIcon, starIcon } from "./goalView";
 import { createMap } from "./map";
 import { fillScreen, setUpInstall } from "./pwa";
@@ -22,7 +23,8 @@ const ui = {
   progressStars: document.querySelector<HTMLElement>("#ui-stars")!,
   homeStars: document.querySelector<HTMLElement>("#home-stars")!,
   starTotal: document.querySelector<HTMLElement>("#ui-star-total")!,
-  buddy: document.querySelector<HTMLElement>("#buddy")!,
+  board: document.querySelector<HTMLElement>("#game-wrap")!,
+  buddy: document.querySelector<HTMLButtonElement>("#buddy")!,
   buddyFace: document.querySelector<HTMLImageElement>("#buddy-face")!,
   buddyText: document.querySelector<HTMLElement>("#buddy-text")!,
   combo: document.querySelector<HTMLDivElement>("#combo-toast")!,
@@ -38,6 +40,9 @@ const ui = {
   overlayFace: document.querySelector<HTMLImageElement>("#overlay-face")!,
   overlayStars: document.querySelector<HTMLElement>("#overlay-stars")!,
   overlayGoals: document.querySelector<HTMLUListElement>("#overlay-goals")!,
+  heroPanel: document.querySelector<HTMLElement>("#hero-panel")!,
+  heroPicker: document.querySelector<HTMLElement>("#hero-picker")!,
+  heroAbout: document.querySelector<HTMLElement>("#hero-about")!,
   overlayTip: document.querySelector<HTMLElement>("#overlay-tip")!,
   result: document.querySelector<HTMLElement>("#overlay-result")!,
   resultLabel: document.querySelector<HTMLElement>("#result-label")!,
@@ -61,6 +66,7 @@ const ui = {
 let overlay: OverlayState | undefined;
 let shownGoals = "";
 let shownMilestone = 0;
+let shownHero: HeroKey | undefined;
 let scoreFrame = 0;
 let toastTimer = 0;
 let toastPriority = 0;
@@ -68,6 +74,7 @@ let buddyNoticeUntil = 0;
 
 const TIPS = [
   "四顆排一線，會變閃電",
+  "消除寶石，幫我集氣",
   "點一下引爆，也算一步",
   "排成 L 或 T，會變炸彈",
   "五顆排一線，會變星鑽",
@@ -85,15 +92,9 @@ const LOW_SECONDS = 10;
 /** The relaxed game has no goal, so its bar fills up toward the next round number instead. */
 const MILESTONE = 5000;
 const MAX_STARS = LEVELS.length * 3;
-const DOG = "/assets/faces/dog.webp";
-const PENGUIN = "/assets/faces/penguin.webp";
-const RUBY_KING = "/assets/faces/ruby-king.webp";
-/** Each mode has its own host. */
-const HOSTS: Record<GameMode, string> = {
-  adventure: DOG, rush: "/assets/faces/dragon.webp", daily: "/assets/faces/wizard.webp", relax: PENGUIN
-};
+const faceOf = (name: HeroKey | "ruby-king") => `/assets/faces/${name}.webp`;
 // Shown the moment a round ends, so fetch them while the player is still on the menu.
-[...Object.values(HOSTS), RUBY_KING].forEach((src) => { new Image().src = src; });
+([...HERO_KEYS, "ruby-king"] as const).forEach((name) => { new Image().src = faceOf(name); });
 
 new Phaser.Game(MATCH3_GAME_CONFIG);
 setUpInstall();
@@ -125,11 +126,12 @@ function bindPressFeedback(button: HTMLButtonElement): void {
   button.addEventListener("pointerleave", release);
 }
 
-[ui.hint, ui.shuffle, ui.pause].forEach(bindPressFeedback);
+[ui.hint, ui.shuffle, ui.pause, ui.buddy].forEach(bindPressFeedback);
 
 ui.hint.addEventListener("click", () => dispatchAction("hint"));
 ui.shuffle.addEventListener("click", () => dispatchAction("shuffle"));
 ui.pause.addEventListener("click", () => dispatchAction("pause"));
+ui.buddy.addEventListener("click", () => dispatchAction("skill"));
 ui.soundToggles.forEach((button) => button.addEventListener("click", () => dispatchAction("sound")));
 ui.homeButton.addEventListener("click", () => dispatchAction("home"));
 ui.mapButton.addEventListener("click", () => dispatchAction(wayBack()));
@@ -147,8 +149,8 @@ window.addEventListener("keydown", (event) => {
   if (overlay) dispatchAction(overlay.action, overlay.level, overlay.game);
 }));
 
-function dispatchAction(action: UiAction, level?: number, game?: GameMode) {
-  window.dispatchEvent(new CustomEvent("gem-action", { detail: { action, level, game } }));
+function dispatchAction(action: UiAction, level?: number, game?: GameMode, hero?: HeroKey) {
+  window.dispatchEvent(new CustomEvent("gem-action", { detail: { action, level, game, hero } }));
 }
 
 /** Adventure levels are left for the map; the other modes start from the home screen. */
@@ -162,9 +164,15 @@ function updateUi(state: UiState) {
   const hasGoals = state.goals.length > 0;
   if (ui.app.dataset.game !== state.game) {
     ui.app.dataset.game = state.game;
-    ui.buddyFace.src = HOSTS[state.game];
     buddyNoticeUntil = 0;
   }
+  if (shownHero !== state.hero) {
+    shownHero = state.hero;
+    ui.buddyFace.src = faceOf(state.hero);
+  }
+  ui.buddy.style.setProperty("--charge", `${state.charge * 100}%`);
+  ui.buddy.classList.toggle("is-ready", state.charge === 1);
+  ui.board.classList.toggle("is-aiming", state.aiming);
   ui.heading.textContent = state.game === "adventure" ? `第 ${state.level} 關目標` : state.game === "daily" ? "每日一題"
     : isRush && state.best > 0 ? `分數，最高 ${formatNumber(state.best)}` : "分數";
   ui.movesLabel.textContent = isRush ? "剩餘秒數" : "剩餘步數";
@@ -253,6 +261,11 @@ function updateStars(score: number, starScores: number[]) {
 /** The buddy announces new special gems, then goes back to the most useful tip for the moment. */
 function updateBuddy(state: UiState) {
   const now = performance.now();
+  if (state.aiming) {
+    buddyNoticeUntil = 0;
+    setBuddyText(HEROES[state.hero].aim!, true);
+    return;
+  }
   if (state.specialNotice) {
     buddyNoticeUntil = now + 4000;
     setBuddyText(state.specialNotice, true);
@@ -267,6 +280,10 @@ function updateBuddy(state: UiState) {
     shownMilestone = milestone;
   }
   if (now < buddyNoticeUntil) {
+    return;
+  }
+  if (state.charge === 1) {
+    setBuddyText(HEROES[state.hero].ready, true);
     return;
   }
   if (state.game === "relax") {
@@ -342,7 +359,9 @@ function showOverlay(state: OverlayState) {
   ui.starTotal.textContent = String(starTotal);
   ui.overlayTitle.textContent = state.title;
   ui.overlayText.textContent = state.text;
-  ui.overlayFace.src = mode === "gameover" ? PENGUIN : mode === "level" && game !== "rush" ? RUBY_KING : HOSTS[game];
+  ui.overlayFace.src = faceOf(mode === "gameover" ? "penguin" : mode === "level" && game !== "rush" ? "ruby-king" : state.hero);
+  ui.heroPanel.classList.toggle("hidden", mode !== "goal");
+  if (mode === "goal") drawHeroes(state);
   ui.overlayButton.textContent = state.button;
   ui.overlayButton.disabled = false;
   ui.replayButton.textContent = mode !== "pause" ? "再玩一次" : game === "adventure" ? "重玩這關" : "重新開始";
@@ -379,6 +398,33 @@ function showOverlay(state: OverlayState) {
     ui.mapPlay.textContent = state.button;
     drawMap(state);
   }
+}
+
+/** Before a round: who helps, and what they do. Only the adventure lets the player choose. */
+function drawHeroes(state: OverlayState) {
+  const { hero: chosen, unlocked } = state;
+  ui.heroAbout.replaceChildren(element("strong", "", HEROES[chosen].name), `：${HEROES[chosen].about}`);
+  ui.heroPicker.classList.toggle("hidden", state.game !== "adventure");
+  ui.heroPicker.replaceChildren(...HERO_KEYS.map((hero) => {
+    const { name, minLevel } = HEROES[hero];
+    const isLocked = !isHeroUnlocked(hero, unlocked);
+    const button = element("button", "hero-choice");
+    const face = element("img");
+    button.type = "button";
+    button.disabled = isLocked;
+    button.setAttribute("aria-pressed", String(hero === chosen));
+    face.src = faceOf(hero);
+    face.alt = "";
+    button.append(face, element("span", "", isLocked ? `第 ${minLevel} 關` : name));
+    button.addEventListener("click", () => {
+      dispatchAction("hero", undefined, undefined, hero);
+      overlay = { ...state, hero };
+      ui.overlayFace.src = faceOf(hero);
+      drawHeroes(overlay);
+      ui.heroPicker.querySelector<HTMLButtonElement>("[aria-pressed=true]")!.focus({ preventScroll: true });
+    });
+    return button;
+  }));
 }
 
 function goalTile({ goal, left }: GoalProgress, _index: number, goals: GoalProgress[]) {

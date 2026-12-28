@@ -49,10 +49,10 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900c.6.5 1 1.200 1 2.100h5c0-.9.4-1.600 1-2.100A6 6 0 0 0 12 3z"/></svg>
           <span class="control-label">提示</span>
         </button>
-        <div id="buddy" class="buddy">
-          <img id="buddy-face" src="/assets/faces/dog.webp" alt="" />
-          <p id="buddy-text" aria-live="polite"></p>
-        </div>
+        <button id="buddy" class="buddy" type="button">
+          <span class="buddy-charge"><img id="buddy-face" src="/assets/faces/dog.webp" alt="" /></span>
+          <span id="buddy-text" class="buddy-text" aria-live="polite"></span>
+        </button>
         <button id="shuffle-btn" class="control-button" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/></svg>
           <span class="control-label">洗牌</span>
@@ -80,6 +80,10 @@
             </section>
             <p id="overlay-text" class="overlay-text"></p>
             <ul id="overlay-goals" class="overlay-goals hidden"></ul>
+            <section id="hero-panel" class="hero-panel hidden" aria-label="出發的夥伴">
+              <div id="hero-picker" class="hero-picker"></div>
+              <p id="hero-about" class="hero-about" aria-live="polite"></p>
+            </section>
             <p id="overlay-tip" class="overlay-tip hidden"></p>
             <button id="overlay-button" class="button-main" type="button" disabled>載入中…</button>
             <div id="mode-tiles" class="mode-tiles">
@@ -110,7 +114,7 @@
               <img src="/assets/faces/wizard.webp" alt="" />
               <div>
                 <h2 id="rules-title">怎麼玩</h2>
-                <p>滑動寶石，三顆排成一線就消除。在步數內完成目標就過關。</p>
+                <p>滑動寶石，三顆排成一線就消除，還會幫夥伴集氣。集滿後點夥伴，就會出招！</p>
               </div>
             </header>
             <ul class="recipes">

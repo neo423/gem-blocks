@@ -1,3 +1,4 @@
+import { isHeroUnlocked } from "./heroes";
 import { LEVELS } from "./levels";
 import { fitsLevel, hasValidBoard, isIntegerIn, readJson, writeJson } from "./roundSave";
 import type { Adventure, RoundSave } from "./types";
@@ -26,12 +27,13 @@ export function parseAdventure(data: unknown): Adventure | undefined {
     const value = Array.isArray(values) ? values[index] : 0;
     return isIntegerIn(value, 0, max) ? value as number : 0;
   });
-  const adventure = { unlocked, stars: perLevel(saved.stars, 3), scores: perLevel(saved.scores) };
+  const hero = isHeroUnlocked(saved.hero, unlocked) ? saved.hero : "dog";
+  const adventure = { unlocked, hero, stars: perLevel(saved.stars, 3), scores: perLevel(saved.scores) };
   return isRound(round, unlocked) ? { ...adventure, round } : adventure;
 }
 
 function newAdventure(unlocked: number): Adventure {
-  return { unlocked, stars: LEVELS.map(() => 0), scores: LEVELS.map(() => 0) };
+  return { unlocked, hero: "dog", stars: LEVELS.map(() => 0), scores: LEVELS.map(() => 0) };
 }
 
 /** Players of the timed game keep every level they had already reached. */

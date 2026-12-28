@@ -41,28 +41,28 @@ export function level(moves: number, stars: Level["stars"], goals: LevelGoal[], 
 /** Rules for the modes without moves or goals. */
 export const FREE_PLAY: Level = { moves: 0, goals: [], stars: [0, 0, 0], ice: [] };
 
-// Moves and star scores come from simulated play; re-check them whenever a rule or a goal changes.
+// Moves and star scores come from simulated play with heroes helping; re-check them whenever a rule, a skill or a goal changes.
 export const LEVELS: Level[] = [
   level(20, [1700, 2200, 2700], [collect(RED, 15)]),
   level(22, [1900, 2400, 2900], [collect(BLUE, 18)]),
   level(24, [2100, 2600, 3100], [collect(GREEN, 15), collect(YELLOW, 15)]),
   level(20, [1800, 2300, 2800], [reach(1300)]),
   level(24, [2000, 2500, 3000], [], ["..####.."]),
-  level(22, [2000, 2500, 3000], [collect(PURPLE, 18)], ["..####..", "........"]),
-  level(22, [2000, 2500, 3000], [collect(WHITE, 18), collect(RED, 18)]),
-  level(24, [2300, 2800, 3400], [collect(RED, 20)], ["..####..", "..####.."]),
-  level(22, [2100, 2700, 3300], [reach(1800)]),
-  level(26, [2500, 3100, 3700], [], [".######.", ".######.", ".######."]),
-  level(20, [1800, 2300, 2900], [collect(YELLOW, 18), collect(BLUE, 18), collect(GREEN, 18)]),
-  level(22, [2100, 2700, 3300], [collect(GREEN, 22)], [".#....#.", ".#....#.", ".#....#.", ".#....#.", "........"]),
-  level(22, [2100, 2700, 3200], [reach(1800)], ["...##...", "..####..", "...##..."]),
-  level(22, [2100, 2600, 3300], [collect(PURPLE, 22), collect(WHITE, 22)], ["..#..#..", "........"]),
-  level(20, [1900, 2300, 2800], [], ["..####..", ".##..##.", "##....##", ".##..##.", "..####..", "........"]),
-  level(28, [2800, 3600, 4300], [collect(BLUE, 35)]),
-  level(22, [2100, 2700, 3400], [collect(RED, 22), collect(YELLOW, 22)], [".######.", "........"]),
-  level(24, [2600, 3100, 3700], [reach(2400)], [".#.#.#..", "..#.#.#.", ".#.#.#.."]),
-  level(22, [2100, 2700, 3300], [collect(GREEN, 22), collect(PURPLE, 22), collect(WHITE, 22)]),
-  level(26, [2500, 3300, 3900], [collect(RED, 25)], ["...##...", "..####..", ".######.", ".######."])
+  level(19, [1900, 2300, 2900], [collect(PURPLE, 18)], ["..####..", "........"]),
+  level(18, [1700, 2300, 2900], [collect(WHITE, 18), collect(RED, 18)]),
+  level(19, [2000, 2400, 3100], [collect(RED, 20)], ["..####..", "..####.."]),
+  level(20, [2100, 2700, 3300], [reach(1800)]),
+  level(18, [1800, 2300, 2800], [], [".######.", ".######.", ".######."]),
+  level(17, [1700, 2300, 2900], [collect(YELLOW, 18), collect(BLUE, 18), collect(GREEN, 18)]),
+  level(17, [1800, 2300, 2800], [collect(GREEN, 22)], [".#....#.", ".#....#.", ".#....#.", ".#....#.", "........"]),
+  level(18, [2100, 2600, 3100], [reach(1800)], ["...##...", "..####..", "...##..."]),
+  level(17, [1800, 2400, 3100], [collect(PURPLE, 22), collect(WHITE, 22)], ["..#..#..", "........"]),
+  level(13, [1300, 1700, 2100], [], ["..####..", ".##..##.", "##....##", ".##..##.", "..####..", "........"]),
+  level(23, [2600, 3400, 4200], [collect(BLUE, 35)]),
+  level(18, [2000, 2600, 3200], [collect(RED, 22), collect(YELLOW, 22)], [".######.", "........"]),
+  level(21, [2700, 3200, 3800], [reach(2400)], [".#.#.#..", "..#.#.#.", ".#.#.#.."]),
+  level(18, [2100, 2600, 3300], [collect(GREEN, 22), collect(PURPLE, 22), collect(WHITE, 22)]),
+  level(19, [2200, 2800, 3500], [collect(RED, 25)], ["...##...", "..####..", ".######.", ".######."])
 ];
 
 export function iceForLevel({ ice }: Level): IceBoard {

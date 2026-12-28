@@ -5,7 +5,7 @@ describe("adventure levels", () => {
   test("there are twenty, each with moves, goals and rising star scores", () => {
     expect(LEVELS).toHaveLength(20);
     LEVELS.forEach(({ moves, goals, stars }) => {
-      expect(moves).toBeGreaterThanOrEqual(15);
+      expect(moves).toBeGreaterThanOrEqual(12);
       expect(goals.length).toBeGreaterThanOrEqual(1);
       expect(goals.length).toBeLessThanOrEqual(3);
       goals.forEach((goal) => expect(goal.count).toBeGreaterThan(0));

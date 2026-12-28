@@ -1,4 +1,5 @@
 import { midiToFrequency, playGlass, playNoise, playPluck, playSweep, type Mixer } from "./synth";
+import type { HeroKey } from "./types";
 
 /** Every effect is written relative to `at`, on C pentatonic notes that sit on top of the music. */
 
@@ -102,6 +103,54 @@ export function timeBonusSfx(mixer: Mixer, at: number) {
     playGlass(mixer, mixer.sfx, { frequency, at: at + 0.12 + offset, duration: 0.45, gain: 0.13 });
   });
 }
+
+/** A bright two-step call: the hero is charged. */
+export function skillReadySfx(mixer: Mixer, at: number) {
+  run([76, 83, 88], 0.07, (frequency, offset) => {
+    playGlass(mixer, mixer.sfx, { frequency, at: at + 0.15 + offset, duration: 0.6, gain: 0.12 });
+    playPluck(mixer, mixer.sfx, { frequency: frequency / 2, at: at + 0.15 + offset, duration: 0.25, gain: 0.1 });
+  });
+}
+
+/** Two short barks, then the pitter-patter of the run. */
+function dogSfx(mixer: Mixer, at: number) {
+  [0, 0.15].forEach((offset) => {
+    playSweep(mixer, mixer.sfx, { type: "sawtooth", from: 620, to: 230, at: at + offset, duration: 0.09, gain: 0.16, cutoff: 1700 });
+    playNoise(mixer, mixer.sfx, { at: at + offset, duration: 0.07, gain: 0.08, type: "bandpass", from: 1300, to: 700, q: 1.2 });
+  });
+  run([72, 74, 76, 79, 81, 84], 0.085, (frequency, offset) => {
+    playPluck(mixer, mixer.sfx, { frequency, at: at + 0.12 + offset, duration: 0.12, gain: 0.12 });
+  });
+}
+
+/** A roar of flame that sweeps from left to right. */
+function dragonSfx(mixer: Mixer, at: number) {
+  playSweep(mixer, mixer.sfx, { type: "sawtooth", from: 90, to: 190, at, duration: 0.4, gain: 0.13, cutoff: 700 });
+  [-0.6, 0, 0.6].forEach((pan, index) => {
+    playNoise(mixer, mixer.sfx, {
+      at: at + index * 0.13, duration: 0.42, gain: 0.17, type: "bandpass", from: 500, to: 2300, q: 0.7, attack: 0.09, pan
+    });
+  });
+}
+
+function wizardSfx(mixer: Mixer, at: number) {
+  playNoise(mixer, mixer.sfx, { at, duration: 0.5, gain: 0.05, type: "bandpass", from: 6500, to: 1800, q: 2.4, attack: 0.2 });
+  run([96, 91, 93, 88, 91, 100], 0.06, (frequency, offset, index) => {
+    playGlass(mixer, mixer.sfx, { frequency, at: at + offset, duration: 0.6, gain: 0.08, pan: Math.sin(index * 2) * 0.6 });
+  });
+}
+
+/** Three throws, each landing with a soft thud. */
+function penguinSfx(mixer: Mixer, at: number) {
+  [0, 0.12, 0.24].forEach((offset, index) => {
+    playSweep(mixer, mixer.sfx, { type: "sine", from: 420 + index * 90, to: 980 + index * 90, at: at + offset, duration: 0.16, gain: 0.1 });
+    playSweep(mixer, mixer.sfx, { type: "sine", from: 190, to: 70, at: at + 0.34 + offset, duration: 0.14, gain: 0.24 });
+  });
+}
+
+export const HERO_SFX: Record<HeroKey, (mixer: Mixer, at: number) => void> = {
+  dog: dogSfx, dragon: dragonSfx, wizard: wizardSfx, penguin: penguinSfx
+};
 
 export function levelStartSfx(mixer: Mixer, at: number) {
   run([67, 72, 76, 79], 0.085, (frequency, offset) => {

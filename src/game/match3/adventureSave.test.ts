@@ -7,7 +7,7 @@ const KEY = "gem-blocks-adventure-v1";
 const grid = (value: number) => Array.from({ length: 10 }, () => Array(8).fill(value));
 const perLevel = (...values: number[]) => LEVELS.map((_, index) => values[index] ?? 0);
 const saved = (): Adventure => ({
-  unlocked: 8,
+  unlocked: 8, hero: "dog",
   stars: perLevel(3, 2, 1, 3, 3, 2, 1),
   scores: perLevel(2800, 2500, 2000, 2900, 3100, 2600, 1900),
   round: {
@@ -33,7 +33,7 @@ describe("adventure save", () => {
   });
 
   test("a first visit starts at level 1 with no stars", () => {
-    expect(loadAdventure()).toEqual({ unlocked: 1, stars: perLevel(), scores: perLevel() });
+    expect(loadAdventure()).toEqual({ unlocked: 1, hero: "dog", stars: perLevel(), scores: perLevel() });
   });
 
   test.each([
@@ -44,7 +44,7 @@ describe("adventure save", () => {
     ["a damaged save", { "gem-blocks-run-v1": "{broken", "gem-blocks-save-v1": '{"bestLevel":"x"}' }, 1]
   ])("the old timed game keeps its reached level: %s", (_name, old, unlocked) => {
     Object.entries(old).forEach(([key, value]) => store.set(key, value));
-    expect(loadAdventure()).toEqual({ unlocked, stars: perLevel(), scores: perLevel() });
+    expect(loadAdventure()).toEqual({ unlocked, hero: "dog", stars: perLevel(), scores: perLevel() });
   });
 
   test("the new save wins over the old one", () => {
@@ -59,7 +59,7 @@ describe("adventure save", () => {
     store.set(KEY, "{broken");
     expect(loadAdventure().unlocked).toBe(1);
     expect(parseAdventure({ unlocked: 3, stars: [3, 9, "x"], scores: null }))
-      .toEqual({ unlocked: 3, stars: perLevel(3), scores: perLevel() });
+      .toEqual({ unlocked: 3, hero: "dog", stars: perLevel(3), scores: perLevel() });
   });
 
   test.each([
