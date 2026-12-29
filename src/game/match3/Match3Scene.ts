@@ -24,12 +24,13 @@ import {
   areAdjacent,
   cellFromKey,
   cellKey,
-  crackIce,
-  createEmptyIceBoard,
+  breakCovers,
+  createEmptyCoverBoard,
   createEmptySpecialBoard,
   expandRemoval,
   findPlayableHint,
   findRuns,
+  growVine,
   isTapSpecial,
   makeBoard,
   planMatches,
@@ -41,10 +42,13 @@ import {
   type SpecialSwap,
   type SpecialSwapKind
 } from "./logic";
+import {
+  COVER_CHAIN, COVER_CRACKED_CRATE, COVER_CRATE, COVER_ICE, COVER_NONE, COVER_VINE, COVERS, coverKind
+} from "./covers";
 import { createGemTextures, gemTextureKey } from "./gemArt";
 import { formatNumber } from "./format";
 import {
-  countDownGoals, FREE_PLAY, goalAmount, goalsMet, iceForLevel, LEVELS, MOVE_BONUS, starsForScore, type Level
+  countDownGoals, coversForLevel, coverTip, FREE_PLAY, goalAmount, goalsMet, LEVELS, MOVE_BONUS, sceneFor, starsForScore, type Level
 } from "./levels";
 import { dailyLevel, dailySeed, dayLabel, dayNumber } from "./daily";
 import { currentStreak, loadModes, recordDaily, saveModes } from "./modesSave";
@@ -55,7 +59,7 @@ import { GemRefillQueue } from "./refillQueue";
 import { downscaleTile, renderScaleFor } from "./resolution";
 import { loadAdventure, saveAdventure } from "./adventureSave";
 import type {
-  Adventure, Board, Cell, ExtraMode, GameMode, GemValue, HeroKey, IceBoard, OverlayState, RoundSave, SkinTier, SpecialBoard, UiAction, UiState
+  Adventure, Board, Cell, CoverBoard, CoverKind, CoverValue, ExtraMode, GameMode, GemValue, HeroKey, OverlayState, RoundSave, SceneKey, SkinTier, SpecialBoard, UiAction, UiState
 } from "./types";
 
 type PlayState = "menu" | "playing" | "busy" | "paused" | "over";
@@ -76,13 +80,27 @@ const RENDER_SCALE = typeof window === "undefined" ? 1 : renderScaleFor(window.i
 // Largest on-board size of an atlas tile, in game units.
 const GEM_TILE_SIZE = 80;
 // Vector shapes are re-triangulated every frame, so anything drawn repeatedly is baked into a texture once.
-const BOARD_TEXTURE = "board-frame";
+/** Frame band and its studs, the well behind the gems, and its two cell colours. */
+const BOARD_COLORS: Record<SceneKey, { band: number; stud: number; well: number; cells: [number, number] }> = {
+  garden: { band: 0xffc629, stud: 0xff5a7a, well: 0x101e47, cells: [0x1b2e60, 0x22386f] },
+  cave: { band: 0xb4bbee, stud: 0x59d8ff, well: 0x130b33, cells: [0x211650, 0x2a1d60] },
+  desert: { band: 0xff9f43, stud: 0x2fd3d0, well: 0x33130f, cells: [0x4a2119, 0x57291e] },
+  forest: { band: 0x8ade5c, stud: 0xffa3dc, well: 0x062523, cells: [0x0d3b38, 0x124642] }
+};
+const boardTexture = (scene: SceneKey) => `board-${scene}`;
 const DISC_TEXTURE = "fx-disc";
 const RING_TEXTURE = "fx-ring";
 const CORONA_SIZE = 120;
 const BOMB_TEXTURE = "bomb-ring";
 const BOMB_SIZE = 64;
-const ICE_TEXTURE = "ice-block";
+const COVER_TEXTURES: Record<Exclude<CoverValue, 0>, string> = {
+  [COVER_ICE]: "cover-ice", [COVER_CHAIN]: "cover-chain", [COVER_CRATE]: "cover-crate",
+  [COVER_CRACKED_CRATE]: "cover-crate-cracked", [COVER_VINE]: "cover-vine"
+};
+/** Two-tone splinters, and a ring in the first tone, when a cover breaks. */
+const COVER_DEBRIS: Record<CoverKind, [number, number]> = {
+  ice: [0xc9f0ff, 0xffffff], chain: [0xffd75e, 0xaebbd6], crate: [0xe0a05a, 0x8d5527], vine: [0x8ee04f, 0x3c9a3a]
+};
 const HERO_SIZE = 104;
 // A board-wide chain can fire dozens of specials at once; a few beams already read as a storm.
 const MAX_BLAST_EFFECTS = 12;
@@ -116,7 +134,7 @@ function coronaTextureKey(horizontal: boolean, phase: number) {
 export class Match3Scene extends Phaser.Scene {
   private board: Board = makeBoard();
   private specials: SpecialBoard = createEmptySpecialBoard();
-  private ice: IceBoard = createEmptyIceBoard();
+  private covers: CoverBoard = createEmptyCoverBoard();
   private gems = new Map<number, Phaser.GameObjects.Container>();
   private state: PlayState = "menu";
   private pauseWhenSettled = false;
@@ -125,6 +143,8 @@ export class Match3Scene extends Phaser.Scene {
   private dragStart?: { cell: Cell; x: number; y: number; consumed: boolean };
   private pendingSwap: Cell[] = [];
   private charge = 0;
+  /** A move was made and no vine was cleared since, so vines grow once the board settles. */
+  private vinesDue = false;
   /** The charged hero waits for the player to choose a spot; `aimCell` is where the finger is now. */
   private aiming = false;
   private aimCell?: Cell;
@@ -139,6 +159,7 @@ export class Match3Scene extends Phaser.Scene {
   private goalsLeft = LEVELS[0].goals.map((goal) => goal.count);
   private shufflesLeft = SHUFFLES_PER_LEVEL;
   private tier: SkinTier = skinTierForLevel(1);
+  private boardImage!: Phaser.GameObjects.Image;
   private boardInputZone?: Phaser.GameObjects.Zone;
   private sparkleTimer?: Phaser.Time.TimerEvent;
   private adventure: Adventure = loadAdventure();
@@ -167,6 +188,11 @@ export class Match3Scene extends Phaser.Scene {
   preload() {
     this.load.image("gem-atlas", "/assets/gems/gem-atlas.webp");
     HERO_KEYS.forEach((hero) => this.load.image(`face-${hero}`, `/assets/faces/${hero}.webp`));
+    const size = { width: Math.round(GEM_SIZE * RENDER_SCALE), height: Math.round(GEM_SIZE * RENDER_SCALE) };
+    this.load.svg(COVER_TEXTURES[COVER_CHAIN], "/assets/covers/chain.svg", size);
+    this.load.svg(COVER_TEXTURES[COVER_CRATE], "/assets/covers/crate.svg", size);
+    this.load.svg(COVER_TEXTURES[COVER_CRACKED_CRATE], "/assets/covers/crate-cracked.svg", size);
+    this.load.svg(COVER_TEXTURES[COVER_VINE], "/assets/covers/vine.svg", size);
   }
 
   create() {
@@ -175,7 +201,7 @@ export class Match3Scene extends Phaser.Scene {
     // The canvas is larger than the game world; zoom so all coordinates stay in game units.
     this.cameras.main.setOrigin(0, 0).setZoom(RENDER_SCALE);
     this.bakeTextures();
-    this.add.image(0, 0, BOARD_TEXTURE).setOrigin(0).setDisplaySize(WIDTH, HEIGHT);
+    this.boardImage = this.add.image(0, 0, "__DEFAULT").setOrigin(0);
     this.createBoardInputZone();
     this.setUpLevel(this.adventure.unlocked);
     window.addEventListener("gem-action", this.actionHandler);
@@ -267,6 +293,7 @@ export class Match3Scene extends Phaser.Scene {
 
   private spendMove() {
     if (this.hasGoals) this.movesLeft -= 1;
+    this.vinesDue = true;
   }
 
   /** The unfinished round of a mode, unless it is a daily puzzle from another day. */
@@ -310,13 +337,15 @@ export class Match3Scene extends Phaser.Scene {
     this.dice = this.gameMode === "daily" ? new SeededRandom(saved?.dice ?? dailySeed(this.day)) : undefined;
     this.tier = skinTierForLevel(this.gameMode === "adventure" ? level : this.adventure.unlocked);
     createGemTextures(this, this.tier);
-    this.ice = saved?.ice ?? iceForLevel(this.rules);
-    this.board = saved?.board ?? makeBoard(this.random, this.ice);
+    this.covers = saved?.ice ?? coversForLevel(this.rules);
+    this.board = saved?.board ?? makeBoard(this.random, this.covers);
     this.specials = saved?.specials ?? createEmptySpecialBoard();
     this.refillQueue = new GemRefillQueue(this.random, 6, saved?.nextGems);
     this.charge = saved?.charge ?? 0;
+    this.dressBoard(sceneFor(this.gameMode, level));
     this.pendingSwap = [];
     this.pauseWhenSettled = false;
+    this.vinesDue = false;
     this.stopAiming();
     this.renderBoard();
   }
@@ -351,7 +380,7 @@ export class Match3Scene extends Phaser.Scene {
       shufflesLeft: this.shufflesLeft,
       board: this.board,
       specials: this.specials,
-      ice: this.ice,
+      ice: this.covers,
       nextGems: this.refillQueue.preview(),
       charge: this.charge,
       ...(this.gameMode === "rush" && { timeLeft: this.timeLeft }),
@@ -385,10 +414,9 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   private bakeTextures() {
-    this.bakeTexture(BOARD_TEXTURE, WIDTH, HEIGHT, (graphics) => this.drawBoardFrame(graphics));
     this.bakeTexture(DISC_TEXTURE, 64, 64, (graphics) => graphics.fillStyle(0xffffff, 1).fillCircle(32, 32, 31));
     this.bakeTexture(RING_TEXTURE, 128, 128, (graphics) => graphics.lineStyle(8, 0xffffff, 1).strokeCircle(64, 64, 58));
-    this.bakeTexture(ICE_TEXTURE, GEM_SIZE, GEM_SIZE, (graphics) => this.drawIce(graphics));
+    this.bakeTexture(COVER_TEXTURES[COVER_ICE], GEM_SIZE, GEM_SIZE, (graphics) => this.drawIce(graphics));
     HERO_KEYS.forEach((hero) => this.bakeHero(hero));
     this.bakeTexture(BOMB_TEXTURE, BOMB_SIZE, BOMB_SIZE, (graphics) => this.drawBombRing(graphics));
     [true, false].forEach((horizontal) => [0, 1].forEach((phase) => {
@@ -447,21 +475,45 @@ export class Match3Scene extends Phaser.Scene {
     });
   }
 
-  private drawBoardFrame(graphics: Phaser.GameObjects.Graphics) {
+  /** Puts the board in its region's colours, keeping only the frame in use in memory. */
+  private dressBoard(scene: SceneKey) {
+    const key = boardTexture(scene);
+    const worn = this.boardImage.texture.key;
+    if (worn === key) return;
+    this.bakeTexture(key, WIDTH, HEIGHT, (graphics) => this.drawBoardFrame(graphics, scene));
+    this.boardImage.setTexture(key).setDisplaySize(WIDTH, HEIGHT);
+    if (worn.startsWith("board-")) this.textures.remove(worn);
+  }
+
+  private drawBoardFrame(graphics: Phaser.GameObjects.Graphics, scene: SceneKey) {
+    const { band, stud, well, cells } = BOARD_COLORS[scene];
     const x = BOARD_X - BOARD_PAD;
     const y = BOARD_Y - BOARD_PAD;
     const width = BOARD_PIXEL_WIDTH + BOARD_PAD * 2;
     const height = BOARD_PIXEL_HEIGHT + BOARD_PAD * 2;
-    // Storybook frame: thick ink outline, gold band, ink inner line, night-blue well.
-    [[10, 0x341a5c, 34], [5, 0xffc629, 29], [-3, 0x341a5c, 22], [-7, 0x101e47, 18]].forEach(([grow, color, radius]) => {
+    // Storybook frame: thick ink outline, coloured band, ink inner line, dark well.
+    [[10, 0x341a5c, 34], [5, band, 29], [-3, 0x341a5c, 22], [-7, well, 18]].forEach(([grow, color, radius]) => {
       graphics.fillStyle(color, 1);
       graphics.fillRoundedRect(x - grow, y - grow, width + grow * 2, height + grow * 2, radius);
     });
 
+    // Little jewels hold the frame at the corners and the middle of each side.
+    [0, 0.5, 1].forEach((u) => [0, 0.5, 1].forEach((v) => {
+      if (u === 0.5 && v === 0.5) return;
+      const corner = u !== 0.5 && v !== 0.5;
+      const cx = x - 1 + (width + 2) * u + (corner ? (0.5 - u) * 12 : 0);
+      const cy = y - 1 + (height + 2) * v + (corner ? (0.5 - v) * 12 : 0);
+      const diamond = (size: number, color: number, alpha = 1) => graphics.fillStyle(color, alpha)
+        .fillPoints([[0, -1], [1, 0], [0, 1], [-1, 0]].map(([dx, dy]) => new Phaser.Geom.Point(cx + dx * size, cy + dy * size)), true);
+      diamond(13, 0x341a5c);
+      diamond(8.5, stud);
+      graphics.fillStyle(0xffffff, 0.75).fillTriangle(cx - 6, cy, cx, cy - 6, cx, cy);
+    }));
+
     for (let row = 0; row < BOARD_ROWS; row += 1) {
       for (let col = 0; col < BOARD_COLS; col += 1) {
         const p = this.cellToWorld({ row, col });
-        graphics.fillStyle((row + col) % 2 === 0 ? 0x1b2e60 : 0x22386f, 1);
+        graphics.fillStyle(cells[(row + col) % 2], 1);
         graphics.fillRoundedRect(p.x - GEM_SIZE / 2, p.y - GEM_SIZE / 2, GEM_SIZE, GEM_SIZE, 12);
       }
     }
@@ -546,11 +598,8 @@ export class Match3Scene extends Phaser.Scene {
     gem.setDisplaySize(displaySize, displaySize);
     container.add([halo, gem]);
     this.addSpecialBadge(container, gem, this.specials[cell.row][cell.col], value);
-    if (this.ice[cell.row][cell.col]) {
-      const block = this.add.image(0, 0, ICE_TEXTURE).setDisplaySize(GEM_SIZE, GEM_SIZE);
-      container.add(block);
-      container.setData("ice", block);
-    }
+    const cover = this.covers[cell.row][cell.col];
+    if (cover !== COVER_NONE) this.coverGem(container, cover);
 
     if (options.dropIn) {
       container.y = p.y - (GEM_SIZE + GAP) * (1.1 + cell.row * 0.16);
@@ -569,6 +618,15 @@ export class Match3Scene extends Phaser.Scene {
 
     this.gems.set(cellKey(cell), container);
     return container;
+  }
+
+  /** Lays the cover on the gem, in place of the one it had. */
+  private coverGem(container: Phaser.GameObjects.Container, cover: CoverValue) {
+    (container.getData("cover") as Phaser.GameObjects.Image | undefined)?.destroy();
+    const image = cover === COVER_NONE ? undefined
+      : this.add.image(0, 0, COVER_TEXTURES[cover]).setDisplaySize(GEM_SIZE, GEM_SIZE);
+    if (image) container.add(image);
+    container.setData("cover", image);
   }
 
   private addSpecialBadge(
@@ -833,10 +891,10 @@ export class Match3Scene extends Phaser.Scene {
     if (this.state !== "playing") {
       return;
     }
-    if (this.isFrozen(cell)) {
+    if (this.isCovered(cell)) {
       this.selected = undefined;
       this.clearSelection();
-      this.refuseFrozen([cell]);
+      this.refuseCovered([cell]);
       return;
     }
     const tappedSpecial = this.specials[cell.row][cell.col];
@@ -939,7 +997,7 @@ export class Match3Scene extends Phaser.Scene {
 
   private skillTargets(aim?: Cell) {
     return skillCells(
-      this.hero, { board: this.board, specials: this.specials, ice: this.ice },
+      this.hero, { board: this.board, specials: this.specials, covers: this.covers },
       { goals: this.rules.goals, left: this.goalsLeft }, this.random, aim
     );
   }
@@ -963,7 +1021,7 @@ export class Match3Scene extends Phaser.Scene {
         this.clearCells(cells);
         return;
       }
-      transformCells(hero, { board: this.board, specials: this.specials, ice: this.ice }, cells, aim);
+      transformCells(hero, { board: this.board, specials: this.specials, covers: this.covers }, cells, aim);
       this.audio.playSpecialCreated();
       cells.forEach((cell) => this.redrawGem(cell, 0xffffff));
       this.time.delayedCall(300, () => {
@@ -1078,9 +1136,9 @@ export class Match3Scene extends Phaser.Scene {
     if (this.state !== "playing" || !this.isValidCell(a) || !this.isValidCell(b) || !areAdjacent(a, b)) {
       return;
     }
-    const frozen = [a, b].filter((cell) => this.isFrozen(cell));
-    if (frozen.length > 0) {
-      this.refuseFrozen(frozen);
+    const covered = [a, b].filter((cell) => this.isCovered(cell));
+    if (covered.length > 0) {
+      this.refuseCovered(covered);
       return;
     }
     this.state = "busy";
@@ -1092,13 +1150,13 @@ export class Match3Scene extends Phaser.Scene {
       swapCells(this.board, a, b);
       swapCells(this.specials, a, b);
       this.swapGemContainers(a, b);
-      const swap = specialSwap(this.board, this.specials, a, b);
+      const swap = specialSwap(this.board, this.specials, a, b, this.covers);
       if (swap) {
         this.spendMove();
         this.resolveSpecialSwap(swap, a, b);
         return;
       }
-      if (anyMatch(this.board)) {
+      if (anyMatch(this.board, this.covers)) {
         this.spendMove();
         this.resolveBoard(1);
         return;
@@ -1117,12 +1175,12 @@ export class Match3Scene extends Phaser.Scene {
     });
   }
 
-  private isFrozen(cell: Cell) {
-    return this.ice[cell.row][cell.col] === 1;
+  private isCovered(cell: Cell) {
+    return this.covers[cell.row][cell.col] !== COVER_NONE;
   }
 
-  /** Frozen gems cannot move: rattle the ice so the player sees why nothing happened. */
-  private refuseFrozen(cells: Cell[]) {
+  /** Covered gems cannot move: rattle them so the player sees why nothing happened. */
+  private refuseCovered(cells: Cell[]) {
     this.audio.playInvalid();
     cells.forEach((cell) => {
       const gem = this.gems.get(cellKey(cell));
@@ -1132,7 +1190,8 @@ export class Match3Scene extends Phaser.Scene {
       gem.setX(x).setScale(1);
       this.tweens.add({ targets: gem, x: x + 4, yoyo: true, repeat: 2, duration: 45, onComplete: () => gem.setX(x) });
     });
-    this.updateUi({ specialNotice: "冰住了！在旁邊消除就會碎" });
+    const [{ row, col }] = cells;
+    this.updateUi({ specialNotice: COVERS[coverKind(this.covers[row][col])!].refusal });
   }
 
   private animateSwap(a: Cell, b: Cell, onComplete: () => void) {
@@ -1178,6 +1237,11 @@ export class Match3Scene extends Phaser.Scene {
     const struck = new Set(removeSet);
     this.scoreClear(removeSet, new Set(), 1, { swapNotice: SWAP_NOTICES[swap.kind] });
     this.specials = swap.specials;
+    // A storm also arms covered gems. They fired, but only lost their cover, so they are plain gems again.
+    struck.forEach((key) => {
+      const { row, col } = cellFromKey(key);
+      if (!removeSet.has(key)) this.specials[row][col] = SPECIAL_NONE;
+    });
     const fxPlan = removalFxPlan(removeSet.size, 2);
     this.audio.playBlast();
     if (aIsUltimate || bIsUltimate) {
@@ -1194,24 +1258,28 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   /**
-   * Breaks ice, then scores one clear, counts down the goals and adds time for every special set off.
+   * Breaks covers, then scores one clear, counts down the goals and adds time for every special set off.
    * Call while `specials` still holds the gems that caused the clear. Leaves only the gems to take away in `remove`.
    */
   private scoreClear(
     remove: Set<number>, created: Set<number>, combo: number, notices: Pick<UiState, "specialNotice" | "swapNotice">, charges = true
   ) {
-    const cracked = crackIce(this.ice, remove, created);
+    const hits = breakCovers(this.covers, remove, created);
     const gems = [...remove, ...created].map((key) => {
       const { row, col } = cellFromKey(key);
       return this.board[row][col];
     });
     if (charges) this.addCharge(gems.length);
-    const gained = scoreForRemoval(gems.length + cracked.size, combo);
+    const gained = scoreForRemoval(gems.length + hits.size, combo);
     this.score += gained;
-    this.goalsLeft = countDownGoals(this.rules.goals, this.goalsLeft, { gems, ice: cracked.size, score: this.score });
-    if (cracked.size > 0) {
-      this.audio.playIce();
-      cracked.forEach((key) => this.shatterIce(key));
+    this.goalsLeft = countDownGoals(this.rules.goals, this.goalsLeft, {
+      gems, covers: [...hits.values()].filter(({ gone }) => gone).map(({ kind }) => kind), score: this.score
+    });
+    if (hits.size > 0) {
+      const kinds = new Set([...hits.values()].map(({ kind }) => kind));
+      kinds.forEach((kind) => this.audio.playCoverBreak(kind));
+      if (kinds.has("vine")) this.vinesDue = false;
+      hits.forEach(({ kind }, key) => this.breakCover(key, kind));
     }
     const timeBonus = this.addTime([...remove, ...created]);
     this.updateUi({ combo, gained, ...notices, ...(timeBonus > 0 && { timeBonus }) });
@@ -1240,19 +1308,19 @@ export class Match3Scene extends Phaser.Scene {
     return gained;
   }
 
-  private shatterIce(key: number) {
+  private breakCover(key: number, kind: CoverKind) {
+    const cell = cellFromKey(key);
     const gem = this.gems.get(key);
-    const block = gem?.getData("ice") as Phaser.GameObjects.Image | undefined;
-    if (!gem || !block) {
+    if (!gem) {
       return;
     }
-    gem.setData("ice", undefined);
-    block.destroy();
-    const { x, y } = this.cellToWorld(cellFromKey(key));
-    this.expandRing(x, y, 14, 40, 0xc9f0ff, 0.95, 87, 320, "Cubic.easeOut");
+    this.coverGem(gem, this.covers[cell.row][cell.col]);
+    const { x, y } = this.cellToWorld(cell);
+    const [light, dark] = COVER_DEBRIS[kind];
+    this.expandRing(x, y, 14, 40, light, 0.95, 87, 320, "Cubic.easeOut");
     for (let index = 0; index < 6; index += 1) {
       const angle = (Math.PI / 3) * index + Phaser.Math.FloatBetween(-0.3, 0.3);
-      const shard = this.add.triangle(x, y, 0, -9, 7, 7, -6, 5, index % 2 ? 0xffffff : 0xa8e4ff, 0.95).setDepth(88);
+      const shard = this.add.triangle(x, y, 0, -9, 7, 7, -6, 5, index % 2 ? dark : light, 0.95).setDepth(88);
       this.tweens.add({
         targets: shard,
         x: x + Math.cos(angle) * 44,
@@ -1297,11 +1365,11 @@ export class Match3Scene extends Phaser.Scene {
   }
 
   private findPlayableHint(): Cell[] | null {
-    return findPlayableHint(this.board, this.specials, this.ice);
+    return findPlayableHint(this.board, this.specials, this.covers);
   }
 
   private resolveBoard(combo: number) {
-    const runs = findRuns(this.board);
+    const runs = findRuns(this.board, this.covers);
     if (runs.length === 0) {
       this.pendingSwap = [];
       if (this.hasGoals && goalsMet(this.goalsLeft)) {
@@ -1312,8 +1380,9 @@ export class Match3Scene extends Phaser.Scene {
         this.gameOver();
         return;
       }
+      this.growVines();
       if (!this.findPlayableHint()) {
-        shuffleBoard(this.board, this.specials, this.random, this.ice);
+        shuffleBoard(this.board, this.specials, this.random, this.covers);
         this.audio.playShuffle();
         this.renderBoard({ dropIn: true });
       }
@@ -1356,6 +1425,20 @@ export class Match3Scene extends Phaser.Scene {
     this.animateRemoval(removeSet, fxPlan, combo, () => {
       this.settleAfterRemoval(removeSet, combo + 1);
     });
+  }
+
+  /** Vines spread by one gem after every move that cleared none of them. */
+  private growVines() {
+    const goal = this.rules.goals.findIndex(({ kind }) => kind === "vine");
+    const cell = this.vinesDue ? growVine(this.covers, this.specials, this.random) : null;
+    this.vinesDue = false;
+    if (!cell) {
+      return;
+    }
+    if (goal >= 0) this.goalsLeft[goal] += 1;
+    this.audio.playVineGrow();
+    this.redrawGem(cell, COVER_DEBRIS.vine[0]);
+    this.updateUi({ specialNotice: "藤蔓變多了！快在旁邊消除" });
   }
 
   private animateRemoval(removeSet: Set<number>, fxPlan: RemovalFxPlan, combo: number, onComplete: () => void) {
@@ -1417,7 +1500,7 @@ export class Match3Scene extends Phaser.Scene {
       this.specials[cell.row][cell.col] = SPECIAL_NONE;
     });
 
-    const gravityPlan = applyGravityWithPlan(this.board, this.specials, () => this.refillQueue.next(), this.ice);
+    const gravityPlan = applyGravityWithPlan(this.board, this.specials, () => this.refillQueue.next(), this.covers);
     this.updateUi();
     this.animateGravity(gravityPlan, () => {
       this.time.delayedCall(80, () => this.resolveBoard(nextCombo));
@@ -1510,7 +1593,7 @@ export class Match3Scene extends Phaser.Scene {
     this.audio.playHint();
     this.clearHint();
     this.stopAiming();
-    const hint = findBestHint({ board: this.board, specials: this.specials, ice: this.ice }, this.rules.goals, this.goalsLeft);
+    const hint = findBestHint({ board: this.board, specials: this.specials, covers: this.covers }, this.rules.goals, this.goalsLeft);
     if (!hint) {
       return;
     }
@@ -1551,7 +1634,7 @@ export class Match3Scene extends Phaser.Scene {
     }
     this.stopAiming();
     if (this.gameMode !== "relax") this.shufflesLeft -= 1;
-    shuffleBoard(this.board, this.specials, this.random, this.ice);
+    shuffleBoard(this.board, this.specials, this.random, this.covers);
     this.audio.playShuffle();
     this.renderBoard({ dropIn: true });
     this.saveProgress();
@@ -1726,7 +1809,7 @@ export class Match3Scene extends Phaser.Scene {
     const missing = goals
       .map((goal, index) => ({ goal, left: this.goalsLeft[index] }))
       .filter(({ left }) => left > 0);
-    const done = goals.reduce((sum, goal, index) => sum + 1 - this.goalsLeft[index] / goal.count, 0) / goals.length;
+    const done = goals.reduce((sum, goal, index) => sum + Math.max(0, 1 - this.goalsLeft[index] / goal.count), 0) / goals.length;
     const isClose = done >= 0.7;
     this.dispatchOverlay({
       mode: "gameover",
@@ -1781,7 +1864,7 @@ export class Match3Scene extends Phaser.Scene {
     this.dispatchOverlay({
       game: "adventure",
       mode: "map",
-      title: "城堡花園",
+      title: "冒險地圖",
       text: "",
       button: round ? `繼續第 ${round.level} 關` : `玩第 ${unlocked} 關`,
       action: round ? "continue" : "goal",
@@ -1809,8 +1892,7 @@ export class Match3Scene extends Phaser.Scene {
       game,
       mode: "goal",
       title: isDaily ? "每日一題" : `第 ${level} 關`,
-      tip: goals.some((goal) => goal.kind === "ice") ? "在冰塊旁邊消除寶石，冰就會碎"
-        : streak > 1 ? `你已連續 ${streak} 天完成！` : undefined,
+      tip: coverTip(goals) ?? (streak > 1 ? `你已連續 ${streak} 天完成！` : undefined),
       text: isDaily ? `${dayLabel(this.day)}，用 ${moves} 步完成`
         : `用 ${moves} 步完成${goals.length === 1 ? "這件事" : `這${goals.length === 2 ? "兩" : "三"}件事`}`,
       button: "出發",

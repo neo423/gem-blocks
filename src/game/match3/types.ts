@@ -10,8 +10,10 @@ export type Cell = {
 
 export type Board = GemValue[][];
 export type SpecialBoard = SpecialValue[][];
-/** 1 where a gem is frozen: it falls and lines up as usual but cannot be swapped. */
-export type IceBoard = (0 | 1)[][];
+export type CoverKind = "ice" | "chain" | "crate" | "vine";
+/** What lies on each gem; see covers.ts. */
+export type CoverValue = 0 | 1 | 2 | 3 | 4 | 5;
+export type CoverBoard = CoverValue[][];
 
 export type MatchDirection = "horizontal" | "vertical";
 
@@ -56,7 +58,8 @@ export type RoundSave = {
   shufflesLeft: number;
   board: Board;
   specials: SpecialBoard;
-  ice: IceBoard;
+  /** Every cover, not only ice: the name dates from when ice was the only one, and saved games use it. */
+  ice: CoverBoard;
   nextGems: GemValue[];
   /** Gems cleared toward the next hero skill. */
   charge?: number;
@@ -92,6 +95,9 @@ export type UiAction =
 export type GoalProgress = { goal: LevelGoal; left: number };
 
 /** What the page needs to draw while a level is being played. */
+/** Scenery of an adventure region: its background, board colours and drifting specks. */
+export type SceneKey = "garden" | "cave" | "desert" | "forest";
+
 export type UiState = {
   game: GameMode;
   level: number;

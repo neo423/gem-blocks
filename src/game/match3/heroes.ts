@@ -1,7 +1,8 @@
 import { BOARD_COLS, BOARD_ROWS, EMPTY_GEM, SPECIAL_BOMB, SPECIAL_NONE, ULTIMATE_GEM } from "./balance";
+import { COVER_NONE, coverKind, hidesGem } from "./covers";
 import type { LevelGoal } from "./levels";
 import { cellKey, cloneBoard, findRuns, isInside } from "./logic";
-import type { Board, Cell, GameMode, HeroKey, IceBoard, SpecialBoard } from "./types";
+import type { Board, Cell, CoverBoard, GameMode, HeroKey, SpecialBoard } from "./types";
 
 export type Hero = {
   name: string;
@@ -33,7 +34,7 @@ export const SKILL_CHARGE = 60;
 const DOG_GEMS = 6;
 const PENGUIN_BOMBS = 3;
 
-export type Position = { board: Board; specials: SpecialBoard; ice: IceBoard };
+export type Position = { board: Board; specials: SpecialBoard; covers: CoverBoard };
 type Goals = { goals: LevelGoal[]; left: number[] };
 
 export function isHeroUnlocked(hero: unknown, unlocked: number): hero is HeroKey {
@@ -63,12 +64,13 @@ export function transformCells(hero: HeroKey, { board, specials }: Position, cel
 
 /** Unfinished goals first, the one furthest from done leading; then whatever color there is most of. */
 function fetchedCells(position: Position, { goals, left }: Goals, random: () => number) {
-  const { board, ice } = position;
+  const { board, covers } = position;
   const plain = allCells().filter((cell) => isPlain(position, cell));
   const byColor = (gem: number) => plain.filter(({ row, col }) => board[row][col] === gem);
   const wanted = goals.flatMap((goal, index) => goal.kind === "score" ? [] : [{
     need: left[index],
-    cells: shuffled(goal.kind === "ice" ? allCells().filter(({ row, col }) => ice[row][col] === 1) : byColor(goal.gem), random)
+    cells: shuffled(goal.kind === "gem" ? byColor(goal.gem)
+      : allCells().filter(({ row, col }) => coverKind(covers[row][col]) === goal.kind), random)
   }]);
   const fetched: Cell[] = [];
   while (fetched.length < DOG_GEMS) {
@@ -86,20 +88,21 @@ function fetchedCells(position: Position, { goals, left }: Goals, random: () => 
 }
 
 /** A plus around the tapped gem, moved inward at the edges so it always lines up. */
-function enchantedCells({ board }: Position, aim: Cell) {
+function enchantedCells({ board, covers }: Position, aim: Cell) {
   const color = board[aim.row][aim.col];
-  if (color === ULTIMATE_GEM || color === EMPTY_GEM) return null;
+  const isFixed = ({ row, col }: Cell) => board[row][col] === ULTIMATE_GEM || hidesGem(covers[row][col]);
+  if (isFixed(aim) || color === EMPTY_GEM) return null;
   const row = Math.min(BOARD_ROWS - 2, Math.max(1, aim.row));
   const col = Math.min(BOARD_COLS - 2, Math.max(1, aim.col));
   const cells = [{ row, col }, { row: row - 1, col }, { row: row + 1, col }, { row, col: col - 1 }, { row, col: col + 1 }]
-    .filter((cell) => isInside(cell) && board[cell.row][cell.col] !== ULTIMATE_GEM);
+    .filter((cell) => isInside(cell) && !isFixed(cell));
   const changed = cloneBoard(board);
   cells.forEach((cell) => { changed[cell.row][cell.col] = color; });
-  return findRuns(changed).length > 0 ? cells : null;
+  return findRuns(changed, covers).length > 0 ? cells : null;
 }
 
-function isPlain({ board, specials, ice }: Position, { row, col }: Cell) {
-  return board[row][col] !== EMPTY_GEM && specials[row][col] === SPECIAL_NONE && ice[row][col] === 0;
+function isPlain({ board, specials, covers }: Position, { row, col }: Cell) {
+  return board[row][col] !== EMPTY_GEM && specials[row][col] === SPECIAL_NONE && covers[row][col] === COVER_NONE;
 }
 
 function allCells(): Cell[] {

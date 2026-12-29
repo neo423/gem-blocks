@@ -22,13 +22,16 @@ export function parseAdventure(data: unknown): Adventure | undefined {
   if (!saved || !isIntegerIn(saved.unlocked, 1, LEVELS.length)) {
     return undefined;
   }
-  const { unlocked, round } = saved;
+  const { round } = saved;
   const perLevel = (values: unknown, max?: number) => LEVELS.map((_, index) => {
     const value = Array.isArray(values) ? values[index] : 0;
     return isIntegerIn(value, 0, max) ? value as number : 0;
   });
+  const stars = perLevel(saved.stars, 3);
+  // The map may have grown since the player finished what used to be the last level.
+  const unlocked = stars[saved.unlocked - 1] > 0 ? Math.min(LEVELS.length, saved.unlocked + 1) : saved.unlocked;
   const hero = isHeroUnlocked(saved.hero, unlocked) ? saved.hero : "dog";
-  const adventure = { unlocked, hero, stars: perLevel(saved.stars, 3), scores: perLevel(saved.scores) };
+  const adventure = { unlocked, hero, stars, scores: perLevel(saved.scores) };
   return isRound(round, unlocked) ? { ...adventure, round } : adventure;
 }
 

@@ -4,14 +4,16 @@ import { MATCH3_GAME_CONFIG } from "./game/match3/Match3Scene";
 import { formatNumber } from "./game/match3/format";
 import { RUSH_BONUS_SECONDS, RUSH_SECONDS } from "./game/match3/balance";
 import { HERO_KEYS, HEROES, isHeroUnlocked } from "./game/match3/heroes";
-import { goalAmount, goalName, goalsMet, goalTask, LEVELS } from "./game/match3/levels";
-import type { ExtraMode, GameMode, GoalProgress, HeroKey, OverlayState, UiAction, UiState } from "./game/match3/types";
+import { coverTip, goalAmount, goalName, goalsMet, goalTask, LEVELS, sceneFor } from "./game/match3/levels";
+import type { ExtraMode, GameMode, GoalProgress, HeroKey, OverlayState, SceneKey, UiAction, UiState } from "./game/match3/types";
 import { element, goalIcon, starIcon } from "./goalView";
 import { createMap } from "./map";
+import { createScenery } from "./scenery";
 import { fillScreen, setUpInstall } from "./pwa";
 
 const ui = {
   app: document.querySelector<HTMLElement>("#app")!,
+  motes: document.querySelector<HTMLElement>("#motes")!,
   heading: document.querySelector<HTMLElement>("#ui-heading")!,
   score: document.querySelector<HTMLElement>("#ui-score")!,
   moves: document.querySelector<HTMLSpanElement>("#ui-moves")!,
@@ -81,7 +83,6 @@ const TIPS = [
   "兩顆特殊寶石交換，威力加倍",
   "卡住了？按提示或洗牌"
 ];
-const ICE_TIP = "在冰塊旁邊消除，冰就會碎";
 const RUSH_TIP = `引爆特殊寶石，加 ${RUSH_BONUS_SECONDS} 秒！`;
 const FREE_TIPS = TIPS.filter((tip) => !tip.includes("一步"));
 const MOVES_PER_TIP = 3;
@@ -99,7 +100,9 @@ const faceOf = (name: HeroKey | "ruby-king") => `/assets/faces/${name}.webp`;
 new Phaser.Game(MATCH3_GAME_CONFIG);
 setUpInstall();
 fillScreen();
-const drawMap = createMap(ui.mapScroll, (level) => dispatchAction("goal", level, "adventure"));
+const showScenery = createScenery(document.querySelector<HTMLElement>("#scenery")!);
+const drawMap = createMap(ui.mapScroll, (level) => dispatchAction("goal", level, "adventure"), setScene);
+ui.motes.append(...Array.from({ length: 14 }, () => element("i")));
 
 window.addEventListener("gem-ui", (event) => {
   updateUi((event as CustomEvent<UiState>).detail);
@@ -111,6 +114,7 @@ window.addEventListener("gem-overlay", (event) => {
 
 window.addEventListener("gem-overlay-hide", () => {
   cancelAnimationFrame(scoreFrame);
+  if (overlay) setScene(sceneFor(overlay.game, overlay.level));
   ui.overlay.classList.add("hidden");
   clearToast();
 });
@@ -158,7 +162,14 @@ function wayBack(): UiAction {
   return overlay?.game === "adventure" ? "map" : "home";
 }
 
+/** Dresses the page in a region's background and colours. */
+function setScene(scene: SceneKey) {
+  document.documentElement.dataset.scene = scene;
+  showScenery(scene);
+}
+
 function updateUi(state: UiState) {
+  if (ui.overlay.classList.contains("hidden")) setScene(sceneFor(state.game, state.level));
   const isReady = state.state === "playing";
   const isRush = state.game === "rush";
   const hasGoals = state.goals.length > 0;
@@ -302,15 +313,15 @@ function updateBuddy(state: UiState) {
   const [last] = missing;
   if (goalsMet(state.goals.map(({ left }) => left))) {
     setBuddyText("目標達成！", true);
-  } else if (missing.length === 1 && last.left <= (last.goal.kind === "score" ? 300 : 5)) {
+  } else if (missing.length === 1 && last.left < last.goal.count && last.left <= (last.goal.kind === "score" ? 300 : 5)) {
     setBuddyText(`只差 ${goalAmount(last.goal, last.left)}！`, true);
   } else if (state.movesLeft <= LOW_MOVES) {
     setBuddyText(state.movesLeft > 0 ? `剩 ${state.movesLeft} 步，加油！` : "步數用完了", true);
   } else {
-    const hasIce = missing.some(({ goal }) => goal.kind === "ice");
-    const tips = hasIce ? [ICE_TIP, ...TIPS] : TIPS;
+    const tip = coverTip(missing.map(({ goal }) => goal));
+    const tips = tip ? [tip, ...TIPS] : TIPS;
     const used = Math.floor((state.moves - state.movesLeft) / MOVES_PER_TIP);
-    setBuddyText(tips[(used + (hasIce ? 0 : state.level - 1)) % tips.length], false);
+    setBuddyText(tips[(used + (tip ? 0 : state.level - 1)) % tips.length], false);
   }
 }
 
@@ -353,6 +364,8 @@ function showOverlay(state: OverlayState) {
   const starTotal = state.stars.reduce((sum, stars) => sum + stars, 0);
   ui.rulesPanel.classList.add("hidden");
   ui.overlay.dataset.mode = mode;
+  // The map sets its own as it scrolls.
+  if (mode !== "map") setScene(mode === "menu" ? "garden" : sceneFor(game, state.level));
   ui.overlay.classList.remove("hidden");
   ui.overlay.scrollTop = 0;
   ui.homeStars.classList.toggle("hidden", starTotal === 0);
@@ -450,10 +463,12 @@ function rushTiles(best: number) {
 }
 
 function goalRow({ goal, left }: GoalProgress) {
+  // Vines can grow past the number the level started with.
+  const total = Math.max(goal.count, left);
   const row = element("li", left > 0 ? "goal-row" : "goal-row is-done");
   row.append(
     goalIcon(goal),
-    element("span", "", `${goalName(goal)} ${formatNumber(goal.count - left)} / ${formatNumber(goal.count)}`),
+    element("span", "", `${goalName(goal)} ${formatNumber(total - left)} / ${formatNumber(total)}`),
     element("strong", "", left > 0 ? `差 ${formatNumber(left)}` : "✓ 完成")
   );
   return row;

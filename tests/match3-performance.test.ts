@@ -10,7 +10,7 @@ describe("Match3 mobile performance", () => {
   });
 
   test("bakes shapes that are always on screen instead of re-triangulating them each frame", () => {
-    expect(scene).toContain("this.add.image(0, 0, BOARD_TEXTURE)");
+    expect(scene).toContain("this.boardImage = this.add.image(");
     expect(scene).not.toContain("this.add.graphics().setDepth(20");
     expect(scene).not.toMatch(/const halo = this\.add\.circle/);
   });

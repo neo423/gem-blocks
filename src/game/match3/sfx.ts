@@ -1,5 +1,5 @@
 import { midiToFrequency, playGlass, playNoise, playPluck, playSweep, type Mixer } from "./synth";
-import type { HeroKey } from "./types";
+import type { CoverKind, HeroKey } from "./types";
 
 /** Every effect is written relative to `at`, on C pentatonic notes that sit on top of the music. */
 
@@ -79,7 +79,7 @@ export function blastSfx(mixer: Mixer, at: number) {
 }
 
 /** Ice cracks: one dry snap, then small bright splinters. */
-export function iceSfx(mixer: Mixer, at: number) {
+function iceSfx(mixer: Mixer, at: number) {
   playNoise(mixer, mixer.sfx, { at, duration: 0.05, gain: 0.16, type: "highpass", from: 2400 });
   for (let index = 0; index < 5; index += 1) {
     playNoise(mixer, mixer.sfx, {
@@ -89,6 +89,42 @@ export function iceSfx(mixer: Mixer, at: number) {
   }
   run([96, 91, 98], 0.05, (frequency, offset, index) => {
     playGlass(mixer, mixer.sfx, { frequency, at: at + 0.02 + offset, duration: 0.26, gain: 0.07, pan: (index - 1) * 0.4 });
+  });
+}
+
+/** A lock springs open: two metal clicks, then links rattling away. */
+function chainSfx(mixer: Mixer, at: number) {
+  [0, 0.06].forEach((offset, index) => {
+    playNoise(mixer, mixer.sfx, { at: at + offset, duration: 0.03, gain: 0.2, type: "bandpass", from: index ? 4200 : 2600, q: 4 });
+  });
+  run([89, 85, 92, 87], 0.045, (frequency, offset, index) => {
+    playGlass(mixer, mixer.sfx, { frequency, at: at + 0.07 + offset, duration: 0.16, gain: 0.06, pan: (index - 1.5) * 0.3 });
+  });
+}
+
+/** Splintering planks: a low knock under a few dry cracks. */
+function crateSfx(mixer: Mixer, at: number) {
+  playSweep(mixer, mixer.sfx, { type: "triangle", from: 210, to: 85, at, duration: 0.14, gain: 0.3 });
+  [0, 0.04, 0.09].forEach((offset, index) => {
+    playNoise(mixer, mixer.sfx, { at: at + offset, duration: 0.05, gain: 0.17 - index * 0.03, type: "bandpass", from: 1500 - index * 260, q: 2 });
+  });
+}
+
+/** Leaves torn off: a soft downward rustle and one plucked stem. */
+function vineSfx(mixer: Mixer, at: number) {
+  playNoise(mixer, mixer.sfx, { at, duration: 0.2, gain: 0.12, type: "bandpass", from: 5200, to: 1800, q: 1.2 });
+  playPluck(mixer, mixer.sfx, { frequency: midiToFrequency(62), at: at + 0.03, duration: 0.18, gain: 0.14 });
+}
+
+export const COVER_SFX: Record<CoverKind, (mixer: Mixer, at: number) => void> = {
+  ice: iceSfx, chain: chainSfx, crate: crateSfx, vine: vineSfx
+};
+
+/** A vine creeps on: a rising rustle and a low, slightly uneasy step. */
+export function vineGrowSfx(mixer: Mixer, at: number) {
+  playNoise(mixer, mixer.sfx, { at, duration: 0.34, gain: 0.08, type: "bandpass", from: 900, to: 3600, q: 1.5, attack: 0.2 });
+  run([55, 58], 0.11, (frequency, offset) => {
+    playPluck(mixer, mixer.sfx, { frequency, at: at + offset, duration: 0.24, gain: 0.13 });
   });
 }
 

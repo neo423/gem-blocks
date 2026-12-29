@@ -2,12 +2,12 @@ import { describe, expect, test } from "vitest";
 import { SPECIAL_BOMB, SPECIAL_ROW, ULTIMATE_GEM } from "./balance";
 import { HERO_KEYS, isHeroUnlocked, skillCells, transformCells, type Position } from "./heroes";
 import { collect, reach } from "./levels";
-import { cellKey, createEmptyIceBoard, createEmptySpecialBoard, findRuns, planMatches } from "./logic";
+import { cellKey, createEmptyCoverBoard, createEmptySpecialBoard, findRuns, planMatches } from "./logic";
 
 const position = (): Position => ({
   board: Array.from({ length: 10 }, (_, r) => Array.from({ length: 8 }, (_, c) => ((r + c) % 6) as any)),
   specials: createEmptySpecialBoard(),
-  ice: createEmptyIceBoard()
+  covers: createEmptyCoverBoard()
 });
 const none = { goals: [], left: [] };
 const random = () => 0.4;
@@ -31,10 +31,10 @@ describe("hero skills", () => {
 
   test("the dog breaks ice and leaves special gems alone", () => {
     const at = position();
-    [[9, 3], [9, 4]].forEach(([row, col]) => { at.ice[row][col] = 1; });
+    [[9, 3], [9, 4]].forEach(([row, col]) => { at.covers[row][col] = 1; });
     for (let col = 0; col < 8; col += 1) at.specials[0][col] = SPECIAL_ROW;
     const cells = skillCells("dog", at, { goals: [{ kind: "ice", count: 2 }], left: [2] }, random)!;
-    expect(cells.filter(({ row, col }) => at.ice[row][col])).toHaveLength(2);
+    expect(cells.filter(({ row, col }) => at.covers[row][col])).toHaveLength(2);
     expect(cells.some(({ row }) => row === 0)).toBe(false);
   });
 
@@ -67,15 +67,25 @@ describe("hero skills", () => {
     expect(cells.some(({ row, col }) => row === 4 && col === 4)).toBe(false);
   });
 
+  test("crates hide their gem from the wizard, and the dog takes whichever cover is a goal", () => {
+    const at = position();
+    at.covers[4][4] = 3;
+    expect(skillCells("wizard", at, none, random, { row: 4, col: 4 })).toBeNull();
+    const cells = skillCells("wizard", at, none, random, { row: 4, col: 3 })!;
+    expect(cells.some(({ row, col }) => row === 4 && col === 4)).toBe(false);
+    const fetched = skillCells("dog", at, { goals: [{ kind: "crate", count: 1 }], left: [1] }, random)!;
+    expect(fetched[0]).toEqual({ row: 4, col: 4 });
+  });
+
   test("the penguin leaves three bombs on plain, unfrozen gems", () => {
     const at = position();
-    at.ice = at.ice.map((row, index) => row.map(() => (index < 9 ? 1 : 0)));
+    at.covers = at.covers.map((row, index) => row.map(() => (index < 9 ? 1 : 0)));
     at.specials[9][0] = SPECIAL_ROW;
     const cells = skillCells("penguin", at, none, random)!;
     transformCells("penguin", at, cells);
     expect(at.specials.flat().filter((special) => special === SPECIAL_BOMB)).toHaveLength(3);
     expect(cells.every(({ row, col }) => row === 9 && col > 0)).toBe(true);
-    at.ice = at.ice.map((row) => row.map(() => 1));
+    at.covers = at.covers.map((row) => row.map(() => 1));
     expect(skillCells("penguin", at, none, random)).toBeNull();
   });
 });

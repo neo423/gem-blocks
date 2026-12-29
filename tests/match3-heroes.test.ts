@@ -23,9 +23,10 @@ const plainBoard = () => Array.from({ length: 10 }, (_, r) => Array.from({ lengt
 function play(hero: HeroKey, { level = 16, charge = SKILL_CHARGE, game = "adventure" } = {}) {
   const scene = new Match3Scene() as any;
   scene.time = new Clock(scene);
-  scene.textures = { exists: () => true, getBase64: () => "data:image/png;base64,test" };
+  scene.textures = { exists: () => true, getBase64: () => "data:image/png;base64,test", remove: vi.fn() };
+  scene.boardImage = { texture: { key: "__DEFAULT" }, setTexture: vi.fn((key: string) => { scene.boardImage.texture = { key }; return scene.boardImage; }), setDisplaySize: vi.fn() };
   scene.audio = new Proxy({ enabled: false, unlock: async () => {} }, { get: (target: any, key) => target[key] ??= vi.fn() });
-  ["renderBoard", "startSparkles", "createGem", "pulseCell", "fireBeam", "fireBlast", "shatterIce"].forEach((step) => { scene[step] = vi.fn(); });
+  ["renderBoard", "startSparkles", "createGem", "pulseCell", "fireBeam", "fireBlast", "breakCover"].forEach((step) => { scene[step] = vi.fn(); });
   scene.animateSwap = (_a: any, _b: any, done: () => void) => done();
   scene.animateRemoval = (_set: any, _fx: any, _combo: number, done: () => void) => done();
   scene.animateGravity = (_plan: any, done: () => void) => done();
@@ -193,6 +194,5 @@ describe("heroes in play", () => {
     expect(parseAdventure({ ...saved, unlocked: 3, round: undefined })!.hero).toBe("dog");
     saved.round.charge = SKILL_CHARGE + 1;
     expect(parseAdventure(saved)!.round).toBeUndefined();
-    expect(LEVELS).toHaveLength(20);
   });
 });

@@ -16,7 +16,9 @@
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <symbol id="star-shape" viewBox="0 0 24 24"><path d="M12 2.200l2.900 6.200 6.800.8-5 4.600 1.300 6.700L12 17.200l-6 3.300 1.300-6.700-5-4.600 6.800-.8z" stroke-width="1.900" stroke-linejoin="round"/></symbol>
     </svg>
+    <div id="scenery" class="scenery" aria-hidden="true"></div>
     <main id="app" class="game-shell">
+      <div id="motes" class="motes" aria-hidden="true"></div>
       <section id="hud" class="top-hud" aria-label="遊戲狀態">
         <div class="hud-row">
           <img id="hud-face" class="hud-face" src="/assets/faces/penguin.webp" alt="" />
@@ -103,7 +105,7 @@
         <section id="map-panel" class="map-panel" aria-label="關卡地圖">
           <header class="map-head">
             <button id="home-button" class="icon-button" type="button" aria-label="回首頁"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-            <p class="map-title"><strong>城堡花園</strong><span class="map-total"><svg class="star is-on" viewBox="0 0 24 24" aria-hidden="true"><use href="#star-shape"/></svg><span id="map-star-total">0 / 60</span></span></p>
+            <p class="map-title"><strong>冒險地圖</strong><span class="map-total"><svg class="star is-on" viewBox="0 0 24 24" aria-hidden="true"><use href="#star-shape"/></svg><span id="map-star-total">0 / 180</span></span></p>
           </header>
           <div id="map-scroll" class="map-scroll" tabindex="-1"></div>
           <button id="map-play" class="button-main" type="button">玩第 1 關</button>

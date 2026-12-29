@@ -12,8 +12,6 @@
   --gold-edge: #b86e00;
   --lilac: #efe7ff;
   --lilac-edge: #b9a3e3;
-  --violet: #6a34c8;
-  --violet-edge: #3f1c86;
   --red: #c4291c;
   --paper: #ffffff;
   --ios-bottom-fill: #063d78;
@@ -37,10 +35,48 @@ html,
 body {
   min-height: 100%;
   background-color: var(--ios-bottom-fill);
-  background-image: url("/assets/gem-kingdom-game-bg.webp");
+  background-image: var(--scene);
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
+}
+
+/* Scenery and accent of each adventure region. --floor continues the picture below the page. */
+:root,
+[data-scene="garden"] {
+  --scene: url("/assets/scenes/garden-poster.webp");
+  --floor: #d2a034;
+  --scene-shade: rgba(16, 58, 66, 0.34);
+  --floor-dim: #62443b;
+  --violet: #6a34c8;
+  --violet-edge: #3f1c86;
+}
+
+[data-scene="cave"] {
+  --scene: url("/assets/scenes/cave-poster.webp");
+  --floor: #2b1c68;
+  --scene-shade: rgba(10, 4, 44, 0.5);
+  --floor-dim: #23124f;
+  --violet: #2f5fc4;
+  --violet-edge: #17367c;
+}
+
+[data-scene="desert"] {
+  --scene: url("/assets/scenes/desert-poster.webp");
+  --floor: #c2662c;
+  --scene-shade: rgba(84, 28, 66, 0.32);
+  --floor-dim: #5c2e38;
+  --violet: #0c7685;
+  --violet-edge: #064653;
+}
+
+[data-scene="forest"] {
+  --scene: url("/assets/scenes/forest-poster.webp");
+  --floor: #0b4440;
+  --scene-shade: rgba(2, 18, 38, 0.46);
+  --floor-dim: #172140;
+  --violet: #167a4e;
+  --violet-edge: #084a30;
 }
 
 /* Should a strip below the page stay uncovered, it continues what is above it. */
@@ -50,11 +86,11 @@ body {
 
 :root:has(.overlay.hidden),
 :root:has(.overlay[data-mode="map"]:not(.hidden)) {
-  --ios-bottom-fill: #d2a034;
+  --ios-bottom-fill: var(--floor);
 }
 
 :root:has(.overlay:not([data-mode="menu"], [data-mode="map"], .hidden)) {
-  --ios-bottom-fill: #62443b;
+  --ios-bottom-fill: var(--floor-dim);
 }
 
 *,
@@ -232,7 +268,191 @@ a:focus-visible {
   padding-right: 10px;
   padding-bottom: max(12px, var(--game-safe-bottom));
   padding-left: 10px;
-  background: url("/assets/gem-kingdom-game-bg.webp") center / cover no-repeat;
+}
+
+/* The region behind everything, in layers that move at their own pace. A blurred poster shows while they load. */
+.scenery {
+  --look-x: 0;
+  --look-y: 0;
+  position: fixed;
+  inset: 0;
+  bottom: calc(var(--screen-gap) * -1);
+  overflow: hidden;
+  background: var(--scene) center / cover no-repeat;
+  pointer-events: none;
+}
+
+.scenery-view,
+.scenery-plane,
+.scenery-mover {
+  position: absolute;
+  inset: 0;
+}
+
+.scenery-view {
+  animation: scenery-in 0.5s ease both;
+}
+
+/* Keeps the eye on the board and the edges quiet. */
+.scenery-view::after {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 45%, transparent 45%, var(--scene-shade) 100%);
+  content: "";
+}
+
+.scenery-plane {
+  transform: translate3d(calc(var(--look-x) * var(--depth)), calc(var(--look-y) * var(--depth)), 0);
+  transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.scenery-mover {
+  animation: scenery-look 13s ease-in-out infinite alternate;
+}
+
+.scenery canvas {
+  position: absolute;
+}
+
+.scenery-drift {
+  animation: scenery-drift 46s ease-in-out infinite alternate;
+}
+
+.scenery-sway {
+  transform-origin: 50% 100%;
+  animation: scenery-sway 6.5s ease-in-out infinite alternate;
+}
+
+.scenery-swing {
+  transform-origin: 50% 0;
+  animation: scenery-sway 5.5s ease-in-out infinite alternate;
+}
+
+.scenery-sway + .scenery-sway,
+.scenery-swing + .scenery-swing {
+  animation-duration: 8s;
+  animation-delay: -3s;
+}
+
+.scenery-glow {
+  animation: scenery-glow 7s ease-in-out infinite alternate;
+}
+
+@keyframes scenery-in {
+  from { opacity: 0; }
+}
+
+@keyframes scenery-look {
+  from { transform: translate3d(calc(var(--depth) * -0.45), 0, 0); }
+  to { transform: translate3d(calc(var(--depth) * 0.45), 0, 0); }
+}
+
+@keyframes scenery-drift {
+  from { transform: translate3d(-44px, 0, 0); }
+  to { transform: translate3d(44px, 0, 0); }
+}
+
+@keyframes scenery-sway {
+  from { transform: skewX(-0.7deg); }
+  to { transform: skewX(0.9deg); }
+}
+
+@keyframes scenery-glow {
+  from { opacity: 0.35; }
+  to { opacity: 0.95; }
+}
+
+/* Home, the map and the goal card stand in the scenery itself, without the board of the last game. */
+:root:has(.overlay:is([data-mode="menu"], [data-mode="map"], [data-mode="goal"]):not(.hidden)) .game-shell > :not(.overlay) {
+  visibility: hidden;
+}
+
+:root:has(.overlay:not(.hidden, [data-mode="map"], [data-mode="goal"])) .scenery-view * {
+  animation-play-state: paused;
+}
+
+/* Petals, glints, sand and fireflies drift behind the board. Only transform and opacity move. */
+.motes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.motes i {
+  position: absolute;
+  top: var(--y);
+  left: var(--x);
+  opacity: 0;
+  animation: mote-fall var(--time) ease-in-out var(--delay) infinite;
+}
+
+.motes i:nth-child(1) { --x: 7%; --y: 24%; --time: 6s; --delay: -1s; }
+.motes i:nth-child(2) { --x: 27%; --y: 21%; --time: 8s; --delay: -5s; }
+.motes i:nth-child(3) { --x: 48%; --y: 23%; --time: 7s; --delay: -3s; }
+.motes i:nth-child(4) { --x: 68%; --y: 20%; --time: 9s; --delay: -7s; }
+.motes i:nth-child(5) { --x: 90%; --y: 23%; --time: 6.5s; --delay: -2s; }
+.motes i:nth-child(6) { --x: 2%; --y: 44%; --time: 7.5s; --delay: -4s; }
+.motes i:nth-child(7) { --x: 96%; --y: 50%; --time: 8.5s; --delay: -6s; }
+.motes i:nth-child(8) { --x: 3%; --y: 68%; --time: 7s; --delay: -2.5s; }
+.motes i:nth-child(9) { --x: 95%; --y: 74%; --time: 6s; --delay: -5.5s; }
+.motes i:nth-child(10) { --x: 12%; --y: 85%; --time: 8s; --delay: -1.5s; }
+.motes i:nth-child(11) { --x: 34%; --y: 88%; --time: 9s; --delay: -8s; }
+.motes i:nth-child(12) { --x: 54%; --y: 84%; --time: 6.5s; --delay: -3.5s; }
+.motes i:nth-child(13) { --x: 74%; --y: 88%; --time: 7.5s; --delay: -6.5s; }
+.motes i:nth-child(14) { --x: 89%; --y: 85%; --time: 8.5s; --delay: -4.5s; }
+
+@keyframes mote-glow {
+  0%, 100% { opacity: 0; transform: translate(0, 12px) scale(0.6); }
+  50% { opacity: 1; transform: translate(10px, -16px) scale(1); }
+}
+
+@keyframes mote-fall {
+  0% { opacity: 0; transform: translate(-12px, -30px) rotate(0deg); }
+  25%, 70% { opacity: 0.95; }
+  100% { opacity: 0; transform: translate(26px, 58px) rotate(260deg); }
+}
+
+@keyframes mote-blow {
+  0% { opacity: 0; transform: translate(-46px, 6px); }
+  40%, 60% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate(74px, -14px); }
+}
+
+.motes i {
+  width: 11px;
+  height: 8px;
+  border-radius: 90% 10% 90% 10%;
+  background: #ff9ccb;
+}
+
+[data-scene="cave"] .motes i {
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
+  background: #d9fbff;
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  animation-name: mote-glow;
+}
+
+[data-scene="desert"] .motes i {
+  width: 20px;
+  height: 3px;
+  border-radius: 50%;
+  background: #fff3c6;
+  animation-name: mote-blow;
+}
+
+[data-scene="forest"] .motes i {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(#fdffd6 0 14%, rgba(208, 255, 110, 0.55) 24%, transparent 68%);
+  animation-name: mote-glow;
+}
+
+:root:has(.overlay:not(.hidden)) .motes i {
+  animation-play-state: paused;
 }
 
 .top-hud,
@@ -943,11 +1163,8 @@ canvas {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-/* Before a level there is no board to look back at yet, so hide the previous one. */
 .overlay[data-mode="goal"] {
-  background:
-    linear-gradient(rgba(30, 12, 64, 0.5), rgba(30, 12, 64, 0.5)),
-    url("/assets/gem-kingdom-game-bg.webp") center / cover no-repeat;
+  background: rgba(30, 12, 64, 0.42);
 }
 
 /* Level map */
@@ -960,7 +1177,7 @@ canvas {
   grid-template-rows: minmax(0, 1fr);
   padding: 0;
   overflow: hidden;
-  background: url("/assets/gem-kingdom-game-bg.webp") center / cover no-repeat;
+  background: none;
 }
 
 .overlay[data-mode="map"] .map-panel {
@@ -1029,6 +1246,27 @@ canvas {
   position: relative;
   width: 300px;
   margin: 0 auto;
+}
+
+.map-sign {
+  position: absolute;
+  left: 50%;
+  display: flex;
+  height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px 0 12px;
+  border: var(--outline);
+  border-radius: 16px;
+  background: var(--paper);
+  font-size: 19px;
+  font-weight: 900;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+
+.map-sign .gem {
+  --gem: 26px;
 }
 
 .map-path {
@@ -1145,7 +1383,7 @@ canvas {
 .overlay[data-mode="menu"] {
   padding: 0;
   overflow: hidden;
-  background: url("/assets/gem-kingdom-game-bg.webp") center / cover no-repeat;
+  background: none;
 }
 
 .overlay[data-mode="menu"] .overlay-card {
@@ -1466,8 +1704,31 @@ canvas {
   background: #2b4a86;
 }
 
-.gem-ice i {
+.gem-ice i,
+.gem-chain i,
+.gem-vine i {
   inset: 9%;
+}
+
+.gem-crate i {
+  display: none;
+}
+
+.gem-chain::after,
+.gem-crate::after,
+.gem-vine::after {
+  position: absolute;
+  inset: 0;
+  background: url("/assets/covers/chain.svg") center / 100% 100%;
+  content: "";
+}
+
+.gem-crate::after {
+  background-image: url("/assets/covers/crate.svg");
+}
+
+.gem-vine::after {
+  background-image: url("/assets/covers/vine.svg");
 }
 
 .gem-ice::after {

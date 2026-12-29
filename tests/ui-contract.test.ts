@@ -1,16 +1,49 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { sceneryScale } from "../src/scenery";
+import { REGIONS } from "../src/game/match3/levels";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
 const scene = readFileSync(new URL("../src/game/match3/Match3Scene.ts", import.meta.url), "utf8");
 const gemArt = readFileSync(new URL("../src/game/match3/gemArt.ts", import.meta.url), "utf8");
+const scenery = readFileSync(new URL("../src/scenery.ts", import.meta.url), "utf8");
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const manifest = readFileSync(new URL("../public/manifest.webmanifest", import.meta.url), "utf8");
 describe("Gem Kingdom UI contract", () => {
   test("shows the moves left, the level, its goals and the star scores", () => {
     ['class="top-hud"', 'id="ui-heading"', 'id="ui-goals"', 'id="ui-stars"'].forEach((part) => expect(html).toContain(part));
     expect(html.match(/id="ui-moves"/g)).toHaveLength(1);
+  });
+
+  test("every region has a background picture and its own accent", () => {
+    REGIONS.forEach(({ scene }) => {
+      const block = new RegExp(`\\[data-scene="${scene}"\\] \\{([^}]*)\\}`).exec(css)![1];
+      expect(existsSync(new URL(`../public${/--scene: url\("([^"]+)"\)/.exec(block)![1]}`, import.meta.url))).toBe(true);
+      ["--violet:", "--violet-edge:", "--floor:", "--floor-dim:"].forEach((name) => expect(block).toContain(name));
+    });
+    expect(css).toMatch(/\.scenery\s*\{[^}]*background:\s*var\(--scene\)/s);
+  });
+
+  test("every scenery layer exists and the menus stay visible in front of it", () => {
+    const layers = scenery.match(/\/assets\/scenes\/[\w-]+\.webp/g)!;
+    REGIONS.forEach(({ scene }) => expect(layers.filter((file) => file.includes(`/${scene}-`)).length).toBeGreaterThanOrEqual(5));
+    layers.forEach((file) => expect(existsSync(new URL(`../public${file}`, import.meta.url)), file).toBe(true));
+    // The overlay is inside the shell, so hiding the shell itself would hide the menus too.
+    expect(html).toMatch(/<main id="app"[\s\S]*id="overlay"[\s\S]*<\/main>/);
+    // Pausing the view itself would freeze it before it has faded in.
+    expect(css).not.toMatch(/\.scenery \* \{\s*animation-play-state/);
+    expect(css).toMatch(/\.game-shell > :not\(\.overlay\) \{\s*visibility: hidden;/);
+  });
+
+  test("the scenery fills the screen and only grows into room beside the board", () => {
+    [[320, 568], [402, 874], [768, 1024], [1440, 900], [1920, 1080], [3440, 1440]].forEach(([width, height]) => {
+      const { plate, sides } = sceneryScale(width, height);
+      expect(1672 * plate).toBeGreaterThanOrEqual(height - 0.001);
+      expect(3001 * plate).toBeGreaterThanOrEqual(width - 0.001);
+      expect(sides).toBeGreaterThanOrEqual(plate);
+      if (sides > plate) expect((941 / 2) * sides).toBeLessThan(width / 2 - 270);
+    });
   });
 
   test("every control is reachable and named", () => {
@@ -48,7 +81,7 @@ describe("Gem Kingdom UI contract", () => {
     expect(css).toMatch(/\.game-shell\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0/s);
     expect(css).not.toMatch(/\.game-shell\s*\{[^}]*height:\s*100dvh/s);
     expect(css).not.toMatch(/\.game-shell\s*\{[^}]*min-height:\s*100dvh/s);
-    expect(css).toMatch(/html,\s*body\s*\{[^}]*background-image:\s*url\("\/assets\/gem-kingdom-game-bg\.webp"\)/s);
+    expect(css).toMatch(/html,\s*body\s*\{[^}]*background-image:\s*var\(--scene\)/s);
     expect(css).toMatch(/\.game-shell\s*\{[^}]*display:\s*grid/s);
     expect(css).toMatch(/\.game-shell\s*\{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto/s);
     expect(css).toMatch(/#game-wrap\s*\{[^}]*flex:\s*none/s);
@@ -79,7 +112,8 @@ describe("Gem Kingdom UI contract", () => {
 
   test("the bundled font contains every character the interface can show", () => {
     const covered = new Set(readFileSync(new URL("../scripts/ui-font-characters.txt", import.meta.url), "utf8"));
-    const sources = ["../src/map.ts", "../src/goalView.ts", "../src/game/match3/levels.ts", "../src/game/match3/daily.ts"]
+    const sources = ["../src/map.ts", "../src/goalView.ts", "../src/game/match3/levels.ts", "../src/game/match3/daily.ts",
+      "../src/game/match3/covers.ts", "../src/game/match3/heroes.ts"]
       .map((file) => readFileSync(new URL(file, import.meta.url), "utf8"));
     const shown = [html, main, scene, ...sources].join("").replace(/^\s*(\/\/|\/?\*).*$/gm, "");
     expect([...new Set(shown)].filter((char) => char > "~" && !covered.has(char))).toEqual([]);

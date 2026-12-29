@@ -40,11 +40,26 @@ describe("adventure save", () => {
     ["a run in progress", { "gem-blocks-run-v1": '{"level":6,"totalAtLevelStart":9000}' }, 6],
     ["only a best level", { "gem-blocks-save-v1": '{"bestScore":12480,"bestLevel":7}' }, 7],
     ["a restarted run", { "gem-blocks-run-v1": '{"level":1}', "gem-blocks-save-v1": '{"bestLevel":9}' }, 9],
-    ["a level past the map", { "gem-blocks-run-v1": '{"level":35}' }, 20],
+    ["a level past the map", { "gem-blocks-run-v1": '{"level":99}' }, 60],
     ["a damaged save", { "gem-blocks-run-v1": "{broken", "gem-blocks-save-v1": '{"bestLevel":"x"}' }, 1]
   ])("the old timed game keeps its reached level: %s", (_name, old, unlocked) => {
     Object.entries(old).forEach(([key, value]) => store.set(key, value));
     expect(loadAdventure()).toEqual({ unlocked, hero: "dog", stars: perLevel(), scores: perLevel() });
+  });
+
+  test("finishing the old last level opens the first new one, but only reaching it does not", () => {
+    const old = { hero: "penguin", scores: Array(20).fill(2000), unlocked: 20 };
+    expect(parseAdventure({ ...old, stars: Array(20).fill(2) })).toMatchObject({ unlocked: 21, hero: "penguin" });
+    expect(parseAdventure({ ...old, stars: [...Array(19).fill(2), 0] })).toMatchObject({ unlocked: 20 });
+  });
+
+  test("a round with grown vines is kept", () => {
+    const { goals, moves } = LEVELS[46];
+    const round = {
+      ...saved().round!, level: 47, movesLeft: moves - 5, ice: grid(5) as any,
+      goalsLeft: goals.map((goal) => goal.kind === "vine" ? goal.count + 4 : goal.count)
+    };
+    expect(parseAdventure({ ...saved(), unlocked: 47, round })!.round).toEqual(round);
   });
 
   test("the new save wins over the old one", () => {
@@ -54,7 +69,7 @@ describe("adventure save", () => {
   });
 
   test("impossible data is ignored", () => {
-    [null, [], "x", { unlocked: 0 }, { unlocked: 2.5 }, { unlocked: 21 }]
+    [null, [], "x", { unlocked: 0 }, { unlocked: 2.5 }, { unlocked: 61 }]
       .forEach((data) => expect(parseAdventure(data)).toBeUndefined());
     store.set(KEY, "{broken");
     expect(loadAdventure().unlocked).toBe(1);
@@ -66,7 +81,7 @@ describe("adventure save", () => {
     ["short board", { board: grid(1).slice(1) }],
     ["unknown gem", { board: grid(9) }],
     ["hole in the board", { board: grid(-1) }],
-    ["unknown ice", { ice: grid(2) }],
+    ["unknown cover", { ice: grid(6) }],
     ["no moves left", { movesLeft: 0 }],
     ["too many moves", { movesLeft: 999 }],
     ["goals of another level", { goalsLeft: [5] }],

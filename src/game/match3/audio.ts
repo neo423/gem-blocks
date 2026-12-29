@@ -2,7 +2,7 @@ import type { RemovalFxPlan } from "./fx";
 import { MUSIC_LOOP_STEPS, scheduleMusicStep, STEP_SECONDS } from "./music";
 import * as sfx from "./sfx";
 import { createMixer, MUSIC_LEVEL, type Mixer } from "./synth";
-import type { HeroKey } from "./types";
+import type { CoverKind, HeroKey } from "./types";
 
 declare global {
   interface Window {
@@ -162,8 +162,12 @@ export class GemAudio {
     this.play(sfx.specialSfx);
   }
 
-  playIce() {
-    this.play(sfx.iceSfx);
+  playCoverBreak(kind: CoverKind) {
+    this.play(sfx.COVER_SFX[kind]);
+  }
+
+  playVineGrow() {
+    this.play(sfx.vineGrowSfx);
   }
 
   playTick() {

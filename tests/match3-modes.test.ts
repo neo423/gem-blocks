@@ -17,7 +17,8 @@ import { dailyLevel, dayNumber } from "../src/game/match3/daily";
 function openHome() {
   const scene = new Match3Scene() as any;
   scene.time = new Clock(scene);
-  scene.textures = { exists: () => true, getBase64: () => "data:image/png;base64,test" };
+  scene.textures = { exists: () => true, getBase64: () => "data:image/png;base64,test", remove: vi.fn() };
+  scene.boardImage = { texture: { key: "__DEFAULT" }, setTexture: vi.fn((key: string) => { scene.boardImage.texture = { key }; return scene.boardImage; }), setDisplaySize: vi.fn() };
   scene.audio = new Proxy({ enabled: false, unlock: async () => {} }, { get: (target: any, key) => target[key] ??= vi.fn() });
   scene.renderBoard = vi.fn();
   scene.startSparkles = vi.fn();

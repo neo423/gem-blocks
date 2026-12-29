@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { dailyLevel, dailySeed, dayLabel, dayNumber } from "./daily";
-import { goalsMet, iceForLevel } from "./levels";
+import { goalsMet, coversForLevel } from "./levels";
 import { makeBoard } from "./logic";
 import { SeededRandom } from "./seededRandom";
 
 describe("daily puzzle", () => {
-  const boardOf = (day: number) => makeBoard(new SeededRandom(dailySeed(day)).next, iceForLevel(dailyLevel(day)));
+  const boardOf = (day: number) => makeBoard(new SeededRandom(dailySeed(day)).next, coversForLevel(dailyLevel(day)));
 
   test("the same date always gives the same puzzle and board, the next date another", () => {
     expect(dailyLevel(20800)).toEqual(dailyLevel(20800));

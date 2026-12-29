@@ -10,18 +10,19 @@ vi.mock("phaser", () => ({ default: {
   AUTO: 0, Scale: { FIT: 0, CENTER_BOTH: 0 }, Scenes: { Events: { SHUTDOWN: "shutdown" } }
 } }));
 import { Match3Scene } from "../src/game/match3/Match3Scene";
-import { createEmptySpecialBoard, skinTierForLevel } from "../src/game/match3/logic";
+import { createEmptyCoverBoard, createEmptySpecialBoard, skinTierForLevel } from "../src/game/match3/logic";
 import { LEVELS } from "../src/game/match3/levels";
 import { SPECIAL_BOMB, SPECIAL_ROW, SPECIAL_COLUMN, SPECIAL_ULTIMATE } from "../src/game/match3/balance";
 
 function makeScene() {
   const scene = new Match3Scene() as any;
   scene.time = new Clock(scene);
-  scene.textures = { exists: () => true, getBase64: () => "data:image/png;base64,test" };
+  scene.textures = { exists: () => true, getBase64: () => "data:image/png;base64,test", remove: vi.fn() };
+  scene.boardImage = { texture: { key: "__DEFAULT" }, setTexture: vi.fn((key: string) => { scene.boardImage.texture = { key }; return scene.boardImage; }), setDisplaySize: vi.fn() };
   scene.audio = {
     enabled: false, unlock: async () => {}, startMusic() {}, stopMusic() {},
     playSelect() {}, playLevelStart() {}, playShuffle() {}, playHint() {}, playLevelClear() {}, playGameOver() {},
-    playBlast() {}, playSpecialCreated() {}, playSwap() {}, playInvalid() {}, playClear() {}, playIce() {}, playSkill() {}, playSkillReady() {}
+    playBlast() {}, playSpecialCreated() {}, playSwap() {}, playInvalid() {}, playClear() {}, playCoverBreak() {}, playVineGrow() {}, playSkill() {}, playSkillReady() {}
   };
   scene.renderBoard = vi.fn();
   scene.startSparkles = vi.fn();
@@ -59,10 +60,10 @@ describe("match-3 state transitions", () => {
   beforeEach(() => vi.stubGlobal("window", new EventTarget()));
   afterEach(() => vi.unstubAllGlobals());
 
-  test.each([1, 8, 20])("level %i immediately publishes its moves and goals", (level) => {
+  test.each([1, 8, 20, 47, 60])("level %i immediately publishes its moves and goals", (level) => {
     const scene = makeScene();
     scene.state = "menu";
-    scene.adventure.unlocked = 20;
+    scene.adventure.unlocked = 60;
     const states = listen("gem-ui");
     scene.handleUiAction("play", level);
     const { moves, goals } = LEVELS[level - 1];
@@ -75,12 +76,25 @@ describe("match-3 state transitions", () => {
     vi.stubGlobal("document", new EventTarget());
     ["createGemAtlasFrames", "bakeTextures", "createBoardInputZone"].forEach((step) => { scene[step] = () => {}; });
     scene.cameras = { main: { setBackgroundColor() {}, setOrigin() { return this; }, setZoom() {} } };
-    scene.add = { image: () => ({ setOrigin() { return this; }, setDisplaySize() {} }) };
+    const picture: any = { texture: { key: "__DEFAULT" }, setOrigin: () => picture, setTexture: () => picture, setDisplaySize: () => picture };
+    scene.add = { image: () => picture };
     scene.events = { once() {} };
     scene.state = "menu";
     const states = listen("gem-ui");
     scene.create();
     expect(states.at(-1)).toMatchObject({ audioEnabled: false, state: "menu" });
+  });
+
+  test("the board changes its frame with the region and drops the old one", () => {
+    const scene = makeScene();
+    scene.adventure.unlocked = 60;
+    const frames = [20, 21, 22, 34, 47].map((level) => {
+      scene.state = "menu";
+      scene.handleUiAction("play", level);
+      return scene.boardImage.texture.key;
+    });
+    expect(frames).toEqual(["board-garden", "board-cave", "board-cave", "board-desert", "board-forest"]);
+    expect(scene.textures.remove.mock.calls.flat()).toEqual(["board-garden", "board-cave", "board-desert"]);
   });
 
   test("locked and unknown levels cannot be opened", () => {
@@ -229,7 +243,7 @@ describe("match-3 state transitions", () => {
 
     test("a blast beside the ice breaks it, leaves the gems and counts toward the goal", () => {
       const scene = frozenScene();
-      scene.audio.playIce = vi.fn();
+      scene.audio.playCoverBreak = vi.fn();
       const [frozenGem] = [scene.board[9][3]];
       scene.specials[7][3] = SPECIAL_BOMB; // Clears rows 6-8, columns 2-4, right above the ice.
       let removed: Set<number> | undefined;
@@ -237,10 +251,75 @@ describe("match-3 state transitions", () => {
       scene.handleTap({ row: 7, col: 3 });
       expect(removed!.size).toBe(9);
       expect(scene.board[9][3]).toBe(frozenGem);
-      expect(scene.ice[9]).toEqual([0, 0, 0, 0, 0, 1, 0, 0]);
+      expect(scene.covers[9]).toEqual([0, 0, 0, 0, 0, 1, 0, 0]);
       expect(scene.goalsLeft).toEqual([1]);
       expect(scene.score).toBe(12 * 12); // Nine gems and three blocks of ice.
-      expect(scene.audio.playIce).toHaveBeenCalledTimes(1);
+      expect(scene.audio.playCoverBreak).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("chains, crates and vines", () => {
+    const sceneAt = (level: number) => {
+      const scene = makeScene();
+      skipAnimations(scene);
+      scene.adventure.unlocked = 60;
+      scene.handleUiAction("play", level);
+      scene.board = plainBoard();
+      scene.specials = createEmptySpecialBoard();
+      scene.covers = createEmptyCoverBoard();
+      scene.refillQueue = { next: () => 0, preview: () => [0] };
+      return scene;
+    };
+
+    test("each cover explains why its gem will not move", () => {
+      const scene = sceneAt(47);
+      const states = listen("gem-ui");
+      [[1, "冰"], [2, "鎖"], [3, "木箱"], [4, "木箱"], [5, "藤蔓"]].forEach(([cover, word]) => {
+        scene.covers[5][5] = cover;
+        scene.handleTap({ row: 5, col: 5 });
+        expect(states.at(-1).specialNotice).toContain(word);
+      });
+    });
+
+    test("vines grow after a move that missed them, and the goal grows along", () => {
+      const scene = sceneAt(47);
+      const vineGoal = LEVELS[46].goals.findIndex(({ kind }) => kind === "vine");
+      const { count } = LEVELS[46].goals[vineGoal];
+      const states = listen("gem-ui");
+      scene.covers[0][0] = 5;
+      scene.vinesDue = true;
+      scene.resolveBoard(2);
+      expect(scene.covers.flat().filter((cover: number) => cover === 5)).toHaveLength(2);
+      expect(scene.goalsLeft[vineGoal]).toBe(count + 1);
+      expect(states.some(({ specialNotice }) => specialNotice?.includes("藤蔓變多了"))).toBe(true);
+      expect(scene.state).toBe("playing");
+      scene.resolveBoard(2); // Nothing was played since: a skill or a shuffle never makes vines grow.
+      expect(scene.goalsLeft[vineGoal]).toBe(count + 1);
+    });
+
+    test("clearing a vine stops the others for that move", () => {
+      const scene = sceneAt(47);
+      scene.covers[5][5] = scene.covers[0][0] = 5;
+      scene.vinesDue = true;
+      scene.scoreClear(new Set([5 * 8 + 4]), new Set(), 1, {});
+      expect(scene.covers[5][5]).toBe(0);
+      expect(scene.vinesDue).toBe(false);
+    });
+
+    test("a storm leaves no hidden lightning under the covers it opened", () => {
+      const scene = sceneAt(21);
+      scene.board[0][0] = 6;
+      scene.specials[0][0] = SPECIAL_ULTIMATE;
+      scene.specials[0][1] = SPECIAL_ROW;
+      const color = scene.board[0][1];
+      const col = scene.board[7].indexOf(color);
+      scene.covers[7][col] = 2;
+      let specials: number[][] = [];
+      scene.animateRemoval = () => { specials = scene.specials.map((row: number[]) => [...row]); };
+      scene.trySwap({ row: 0, col: 0 }, { row: 0, col: 1 });
+      runClock(scene);
+      expect(scene.covers[7][col]).toBe(0);
+      expect(specials[7][col]).toBe(0);
     });
   });
 
@@ -280,12 +359,12 @@ describe("match-3 state transitions", () => {
     test("the last level returns to the map instead of a level that does not exist", () => {
       const scene = makeScene();
       const overlays = listen("gem-overlay");
-      scene.adventure.unlocked = 20;
-      scene.handleUiAction("play", 20);
+      scene.adventure.unlocked = 60;
+      scene.handleUiAction("play", 60);
       scene.score = 9000;
       scene.completeLevel();
       expect(overlays.at(-1)).toMatchObject({ button: "回地圖", action: "map", text: "全部過關了，太厲害了！" });
-      expect(scene.adventure.unlocked).toBe(20);
+      expect(scene.adventure.unlocked).toBe(60);
     });
 
     test("a loss says exactly what is missing and offers the same level", () => {
@@ -335,7 +414,7 @@ describe("match-3 state transitions", () => {
       next.handleUiAction(overlay.action, overlay.level);
       expect(next).toMatchObject({
         state: "playing", level: 8, score: 700, movesLeft: 11, goalsLeft: [9, 4], shufflesLeft: 2,
-        board: scene.board, specials: scene.specials, ice: scene.ice
+        board: scene.board, specials: scene.specials, covers: scene.covers
       });
       expect(next.refillQueue.preview()).toEqual(scene.refillQueue.preview());
     });
