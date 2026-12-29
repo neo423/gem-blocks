@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="License: MIT" src="https://img.shields.io/badge/Code%20License-MIT-d6b25e">
+  <img alt="License: All rights reserved" src="https://img.shields.io/badge/License-All%20rights%20reserved-d6b25e">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-3178c6">
   <img alt="Phaser" src="https://img.shields.io/badge/Phaser-3.90-8b5cf6">
   <img alt="Vite" src="https://img.shields.io/badge/Vite-7-646cff">
@@ -152,10 +152,12 @@ gem-blocks/
 
 ## 授權
 
-本專案的**原始程式碼**採用 [MIT License](LICENSE) 授權：你可以使用、修改、散布及商業使用程式碼，但必須保留原授權與版權聲明。
+本專案**保留所有權利**：未經 Kuanyu Studio 書面同意，不得複製、修改、散布或商業使用程式碼與美術資產，詳見 [LICENSE](LICENSE)。2026-12-30 以前以 MIT License 公開的程式碼版本，仍適用當時的授權。
+
+使用的第三方元件列在 [THIRD_PARTY_NOTICES.txt](public/THIRD_PARTY_NOTICES.txt)。
 
 介面字型 `public/assets/fonts/gem-round.woff2` 為 Chiron GoRound TC 的子集，採用 SIL Open Font License 1.1（見同資料夾的 `OFL.txt`）。新增介面文字時，若測試提示缺字，請依 `scripts/ui-font-characters.txt` 重新產生子集。
 
-遊戲名稱、Logo、寶石圖集、背景及其他視覺美術資產不包含在 MIT 授權範圍內，詳細規範請參閱 [ASSET_LICENSE.md](ASSET_LICENSE.md)。
+遊戲名稱、Logo、寶石圖集、背景及其他視覺美術資產的詳細規範請參閱 [ASSET_LICENSE.md](ASSET_LICENSE.md)。
 
-Copyright (c) 2026 neo423
+Copyright (c) 2026 Kuanyu Studio
