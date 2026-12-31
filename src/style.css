@@ -6,6 +6,15 @@
   font-display: swap;
 }
 
+/* 說感想, added after the subset above was made. */
+@font-face {
+  font-family: "Gem Round";
+  src: url("/assets/fonts/gem-round-1.woff2") format("woff2");
+  font-weight: 700 900;
+  font-display: swap;
+  unicode-range: U+60f3, U+611f, U+8aaa;
+}
+
 :root {
   --ink: #341a5c;
   --gold: #ffc629;
@@ -1140,6 +1149,12 @@ canvas {
   color: #17693a;
 }
 
+.link-row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
 .button-row {
   display: flex;
   gap: 8px;
@@ -1148,6 +1163,7 @@ canvas {
 .overlay:not([data-mode="pause"]) #overlay-sound,
 .overlay:not([data-mode="pause"]) #rules-button,
 .overlay[data-mode="menu"] .button-row,
+.overlay:not([data-mode="menu"], [data-mode="level"], [data-mode="gameover"]) .link-row,
 .overlay:not([data-mode="menu"]) #privacy-link,
 .overlay:not([data-mode="menu"]) .mode-tiles,
 .overlay[data-mode="menu"] .overlay-tip {
@@ -1494,10 +1510,12 @@ canvas {
   font-size: 29px;
 }
 
+.overlay[data-mode="menu"] .link-row {
+  margin-top: -4px;
+}
+
 .overlay[data-mode="menu"] .button-text {
   min-height: 40px;
-  align-self: center;
-  margin-top: -4px;
   padding-block: 8px;
 }
 
