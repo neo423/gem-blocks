@@ -1,0 +1,3 @@
+# 只有自己和官網能把這個網站放進 iframe，其他網站嵌入時瀏覽器會擋下來。
+/*
+  Content-Security-Policy: frame-ancestors 'self' https://kuanyu.app
