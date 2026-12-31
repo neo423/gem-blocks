@@ -9,7 +9,7 @@ import type { ExtraMode, GameMode, GoalProgress, HeroKey, OverlayState, SceneKey
 import { element, goalIcon, starIcon } from "./goalView";
 import { createMap } from "./map";
 import { createScenery } from "./scenery";
-import { fillScreen, setUpInstall } from "./pwa";
+import { fillScreen, setUpInstall, watchFit } from "./pwa";
 
 const ui = {
   app: document.querySelector<HTMLElement>("#app")!,
@@ -97,9 +97,12 @@ const faceOf = (name: HeroKey | "ruby-king") => `/assets/faces/${name}.webp`;
 // Shown the moment a round ends, so fetch them while the player is still on the menu.
 ([...HERO_KEYS, "ruby-king"] as const).forEach((name) => { new Image().src = faceOf(name); });
 
+// Before the game starts, so that it measures the final layout.
+fillScreen();
 new Phaser.Game(MATCH3_GAME_CONFIG);
 setUpInstall();
-fillScreen();
+watchFit(ui.overlay, ui.overlay.querySelector<HTMLElement>(".overlay-card")!);
+watchFit(ui.rulesPanel, ui.rulesPanel.querySelector<HTMLElement>(".rules-card")!);
 const showScenery = createScenery(document.querySelector<HTMLElement>("#scenery")!);
 const drawMap = createMap(ui.mapScroll, (level) => dispatchAction("goal", level, "adventure"), setScene);
 ui.motes.append(...Array.from({ length: 14 }, () => element("i")));
@@ -142,6 +145,7 @@ ui.mapButton.addEventListener("click", () => dispatchAction(wayBack()));
 ui.modeTiles.forEach((tile) => tile.addEventListener("click", () => dispatchAction("open", undefined, tile.dataset.game as ExtraMode)));
 ui.replayButton.addEventListener("click", () => dispatchAction("play"));
 [ui.homeHelp, ui.rulesButton].forEach((button) => button.addEventListener("click", () => {
+  ui.overlay.scrollTop = 0;
   ui.rulesPanel.classList.remove("hidden");
   ui.rulesClose.focus({ preventScroll: true });
 }));
@@ -492,5 +496,5 @@ function animateScore(score: number) {
 
 function closeRules() {
   ui.rulesPanel.classList.add("hidden");
-  (ui.overlay.dataset.mode === "menu" ? ui.homeHelp : ui.rulesButton).focus();
+  (ui.overlay.dataset.mode === "menu" ? ui.homeHelp : ui.rulesButton).focus({ preventScroll: true });
 }
