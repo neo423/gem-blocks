@@ -26,9 +26,9 @@
   --ios-bottom-fill: #063d78;
   --game-safe-top: env(safe-area-inset-top, 0px);
   --home-bar: env(safe-area-inset-bottom, 0px);
-  /* Set by fillScreen(). Backgrounds cover this strip, but buttons stay above it. */
-  --screen-gap: 0px;
-  --game-safe-bottom: max(var(--home-bar), var(--screen-gap));
+  --game-safe-bottom: var(--home-bar);
+  /* Set by fillScreen() where the page is taller than the window. */
+  --page-height: 100dvh;
   --outline: 3px solid var(--ink);
 }
 
@@ -48,6 +48,59 @@ body {
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
+}
+
+/*
+ * iPhone, see fillScreen(): the game is a page as tall as the screen, held in place, because iOS cuts off
+ * position: fixed at its bars. Backgrounds run behind the bars, but buttons stay clear of them.
+ */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html {
+      height: auto;
+      min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
+    }
+
+    html,
+    body {
+      overflow: visible;
+    }
+  }
+}
+
+html.full-page {
+  /* From the home screen the last strip, as high as the status bar, may lie outside the window. */
+  --home-bar: max(env(safe-area-inset-bottom, 0px), env(safe-area-inset-top, 0px));
+}
+
+html.full-page.in-tab {
+  --game-safe-top: 84px;
+  --home-bar: var(--behind-bar);
+}
+
+html.full-page,
+.full-page body {
+  height: auto;
+  overflow: visible;
+  touch-action: none;
+}
+
+.full-page body {
+  position: relative;
+  height: var(--page-height);
+}
+
+.full-page :is(.scenery, .game-shell, .overlay, .rules-panel) {
+  position: absolute;
+}
+
+.full-page .is-fitting {
+  overflow: hidden;
+}
+
+/* Scrolling panels keep their drags; everywhere else a drag must not move the page. */
+.full-page :is(.game-shell > :not(.overlay), .overlay[data-mode="menu"], .is-fitting) button {
+  touch-action: none;
 }
 
 /* Scenery and accent of each adventure region. --floor continues the picture below the page. */
@@ -265,7 +318,6 @@ a:focus-visible {
 .game-shell {
   position: fixed;
   inset: 0;
-  bottom: calc(var(--screen-gap) * -1);
   display: grid;
   width: 100%;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -285,7 +337,6 @@ a:focus-visible {
   --look-y: 0;
   position: fixed;
   inset: 0;
-  bottom: calc(var(--screen-gap) * -1);
   overflow: hidden;
   background: var(--scene) center / cover no-repeat;
   pointer-events: none;
@@ -882,7 +933,6 @@ canvas {
 .overlay {
   position: fixed;
   inset: 0;
-  bottom: calc(var(--screen-gap) * -1);
   z-index: 10;
   display: grid;
   place-items: center;
@@ -1404,7 +1454,7 @@ canvas {
 
 .overlay[data-mode="menu"] .overlay-card {
   /* Phone proportions, so a wide window never crops the characters. */
-  width: min(100%, 60dvh);
+  width: min(100%, calc(var(--page-height) * 0.6));
   box-shadow: 0 0 0 3px var(--ink);
   height: 100%;
   overflow: hidden;
@@ -1425,7 +1475,7 @@ canvas {
 
 .overlay[data-mode="menu"] .home-scene {
   /* The logo sits between the star count and the sound button; the artwork is placed so the crown starts below it. */
-  --scene: min(100vw, 60dvh);
+  --scene: min(100vw, calc(var(--page-height) * 0.6));
   --logo: min(var(--scene) * 0.57, 250px, 27dvh);
   --logo-top: calc(max(10px, var(--game-safe-top)) + 5px);
   position: relative;
@@ -1567,7 +1617,6 @@ canvas {
 .rules-panel {
   position: fixed;
   inset: 0;
-  bottom: calc(var(--screen-gap) * -1);
   z-index: 12;
   display: grid;
   place-items: center;

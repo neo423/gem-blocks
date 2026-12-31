@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vitest";
 // @ts-expect-error build helper without type declarations
 import { offlineFiles, pageUrl } from "../scripts/offline-plugin.mjs";
-import { isAppleMobile, uncoveredHeight } from "../src/pwa";
+import { fullPage, howOpened, isAppleMobile } from "../src/pwa";
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url));
 
@@ -61,12 +61,33 @@ describe("install and offline support", () => {
     expect(isAppleMobile("Mozilla/5.0 (Linux; Android 16)", 5)).toBe(false);
   });
 
-  test("measures the strip an iPhone leaves below a home-screen page", () => {
-    expect(uncoveredHeight(874, 812, true)).toBe(62);
-    expect(uncoveredHeight(874, 874, true)).toBe(0);
+  test("tells a home-screen launch and a Safari tab that draws behind its bars from other browsers", () => {
+    const safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+    expect(howOpened(`${safari} Mobile/15E148`, true, false)).toBe("home");
+    expect(howOpened(`${safari} Version/26.1 Mobile/15E148 Safari/604.1`, false, false)).toBe("tab");
+    expect(howOpened(`${safari} Version/26.1 Mobile/15E148 Safari/604.1`, false, true)).toBe("other");
+    expect(howOpened(`${safari} Version/18.7 Mobile/15E148 Safari/604.1`, false, false)).toBe("other");
+    expect(howOpened(`${safari} CriOS/140.0 Mobile/15E148 Safari/604.1`, false, false)).toBe("other");
+  });
+
+  test("makes the page reach every edge of an upright iPhone", () => {
+    expect(fullPage("home", 874, 402, 812)).toEqual({ above: 0, below: 0, height: 874 });
+    expect(fullPage("home", 874, 402, 874)).toEqual({ above: 0, below: 0, height: 874 });
+    const tab = fullPage("tab", 874, 402, 714)!;
+    expect(tab.height).toBe(tab.above + 714 + tab.below);
+    // Status bar 62 above the window, address bar 98 below it.
+    expect(tab.above).toBeGreaterThanOrEqual(62);
+    expect(tab.below).toBeGreaterThanOrEqual(98);
     // Rotated, screen.height still reports the long side; a much shorter page is a keyboard or split view.
-    expect(uncoveredHeight(874, 402, false)).toBe(0);
-    expect(uncoveredHeight(874, 500, true)).toBe(0);
+    expect(fullPage("home", 874, 874, 402)).toBeUndefined();
+    expect(fullPage("home", 874, 402, 500)).toBeUndefined();
+    expect(fullPage("other", 874, 402, 714)).toBeUndefined();
+  });
+
+  test("the home sheet keeps its links clear of the strip iOS can leave below the page", () => {
+    const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+    expect(css).toMatch(/html\.full-page \{[^}]*--home-bar: max\([^;]*safe-area-inset-bottom[^;]*safe-area-inset-top/);
+    expect(css).toMatch(/\[data-mode="menu"\] \.overlay-sheet \{[^}]*var\(--home-bar\)/);
   });
 
   test("the menu links to a privacy policy that leads back to the game", () => {
